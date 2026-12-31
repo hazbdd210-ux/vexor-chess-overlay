@@ -43,8 +43,10 @@ class StockfishEngine(private val context: Context) {
                 send("uci")
                 val ok = waitFor("uciok", 5000)
                 if (!ok) { stop(); return false }
-                send("setoption name Threads value 1")
-                send("setoption name Hash value 16")
+                send("setoption name Threads value 2")
+                send("setoption name Hash value 32")
+                send("setoption name Skill Level value 20")
+                send("setoption name UCI_LimitStrength value false")
                 send("isready")
                 val readyOk = waitFor("readyok", 5000)
                 ready.set(readyOk)

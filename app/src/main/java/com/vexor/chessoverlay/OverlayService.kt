@@ -60,6 +60,11 @@ class OverlayService : Service() {
 
     private var mySideWhite: Boolean = true
     private var lastDetectedSig: String = ""
+    private var lastReadConfidence: Float = 0f
+    private var lastReadDebug: String = ""
+    private var lastActionTs: Long = 0L
+    private var pendingMoveUci: String? = null
+    private var sameFailCount: Int = 0
     private var mode: Mode = Mode.STOPPED
     private var stockfish: StockfishEngine? = null
 
@@ -182,7 +187,7 @@ class OverlayService : Service() {
         val btnReset = view.findViewById<Button>(R.id.btnReset)
         val btnReadBoard = view.findViewById<Button>(R.id.btnReadBoard)
         val btnSyncTurn = view.findViewById<Button>(R.id.btnSyncTurn)
-        val btnDetect = view.findViewById<Button>(R.id.btnDetect)
+        val btnIPlayed = view.findViewById<Button>(R.id.btnDetect)
         val btnAutoPlay = view.findViewById<Button>(R.id.btnAutoPlay)
         val btnGuide = view.findViewById<Button>(R.id.btnGuide)
         val btnStopMode = view.findViewById<Button>(R.id.btnStopMode)
@@ -207,7 +212,7 @@ class OverlayService : Service() {
             boardView?.state = currentState
             boardView?.bestMove = lastBest
             boardView?.flipped = boardFlipped
-            btnDetect.text = "Detect: ${if (mode != Mode.STOPPED) "ON" else "OFF"}"
+            btnIPlayed.text = "I Played"
         }
 
         boardView?.onUserMove = { move ->
@@ -313,6 +318,25 @@ class OverlayService : Service() {
         }
 
         btnReadBoard.setOnClickListener { scope.launch { readBoardOnceBlocking(showToast = true) } }
+        btnIPlayed.setOnClickListener {
+            val m = lastBest
+            if (m != null) {
+                val ns = ChessEngine.applyUci(currentState, m.uci())
+                if (ns != null) {
+                    currentState = ns
+                    history.add(m.uci())
+                    redoStack.clear()
+                    boardView?.lastMove = m
+                    lastBest = null
+                    boardView?.bestMove = null
+                    lastDetectedSig = boardSignature(currentState)
+                    statusTv?.text = "Marked played: ${m.uci()}"
+                    updateUi()
+                }
+            } else {
+                toast("No best move to mark")
+            }
+        }
         btnSyncTurn.setOnClickListener { currentState.whiteToMove = mySideWhite; statusTv?.text = "Turn set to ${turnName()}"; updateUi() }
 
         btnAutoPlay.setOnClickListener {
@@ -375,19 +399,49 @@ class OverlayService : Service() {
                         delay(1200)
                         continue
                     }
-                    // 1) read board if possible
+
+                    // Read board (best effort)
                     readBoardOnceBlocking(showToast = false)
 
-                    // 2) if not my turn, wait
-                    if (!isMyTurn()) {
-                        withContext(Dispatchers.Main) { statusTv?.text = "Waiting for opponent... (Me: ${whoAmI()}, Turn: ${turnName()})" }
-                        delay(900)
+                    // If we have a pending move, don't spam taps until board confirms or timeout
+                    val pending = pendingMoveUci
+                    if (pending != null) {
+                        val age = System.currentTimeMillis() - lastActionTs
+                        if (age < 4500) {
+                            withContext(Dispatchers.Main) { statusTv?.text = "Verifying move $pending..." }
+                            delay(700)
+                            continue
+                        } else {
+                            // timeout: clear pending and resync cautiously
+                            pendingMoveUci = null
+                            sameFailCount++
+                            withContext(Dispatchers.Main) { statusTv?.text = "Move not confirmed. Re-reading board..." }
+                            delay(500)
+                            continue
+                        }
+                    }
+
+                    if (sameFailCount >= 3) {
+                        withContext(Dispatchers.Main) { statusTv?.text = "Out of sync. Use Read Board / Undo / Reset in Settings." }
+                        delay(1500)
                         continue
                     }
 
-                    // 3) compute and act
+                    if (!isMyTurn()) {
+                        withContext(Dispatchers.Main) { statusTv?.text = "Waiting for opponent... (Me: ${whoAmI()}, Turn: ${turnName()})" }
+                        delay(850)
+                        continue
+                    }
+
+                    // confidence gate for auto mode
+                    if (m == Mode.AUTO && lastReadConfidence > 0f && lastReadConfidence < 0.45f) {
+                        withContext(Dispatchers.Main) { statusTv?.text = "Board read unstable (${lastReadDebug}). Fix calibration/sync." }
+                        delay(1200)
+                        continue
+                    }
+
                     val acted = computeAndAct(autoTap = (m == Mode.AUTO))
-                    delay(if (acted) 1200 else 900)
+                    delay(if (acted) 900 else 800)
                 } catch (_: Exception) {
                     delay(1000)
                 }
@@ -416,16 +470,15 @@ class OverlayService : Service() {
                         val uci = sfRes?.bestMove
                         val move = if (uci != null) ChessEngine.legalMoves(currentState).find { it.uci() == uci } else null
                         if (move != null) {
-                            // UCI score is from side-to-move perspective (same as our engine)
                             val score = when {
                                 sfRes?.mate != null -> if (sfRes.mate > 0) 100000 - sfRes.mate else -100000 - kotlin.math.abs(sfRes.mate)
                                 sfRes?.scoreCp != null -> sfRes.scoreCp
                                 else -> 0
                             }
                             ChessEngine.Result(move, score, emptyList(), 0L, depthReached = sfRes?.depth ?: depth, algo = ChessEngine.Algo.ITERATIVE, elapsedMs = 0L)
-                        } else ChessEngine.bestMove(currentState, algo, depth, timeMs)
-                    } else ChessEngine.bestMove(currentState, algo, depth, timeMs)
-                } catch (_: Exception) { ChessEngine.bestMove(currentState, algo, depth, timeMs) }
+                        } else ChessEngine.bestMove(currentState, algo, max(2, depth), max(700L, timeMs))
+                    } else ChessEngine.bestMove(currentState, algo, max(2, depth), max(700L, timeMs))
+                } catch (_: Exception) { ChessEngine.bestMove(currentState, algo, max(2, depth), max(700L, timeMs)) }
             } else {
                 ChessEngine.bestMove(currentState, algo, depth, timeMs)
             }
@@ -460,8 +513,10 @@ class OverlayService : Service() {
             val tapped = tapMoveOnScreenSuspend(move)
             if (tapped) {
                 withContext(Dispatchers.Main) {
-                    applyMoveInternal(move)
-                    statusTv?.text = "Played ${move.uci()} automatically. Waiting opponent..."
+                    // Mark pending; apply only after board read confirms (or timeout recovery)
+                    pendingMoveUci = move.uci()
+                    lastActionTs = System.currentTimeMillis()
+                    statusTv?.text = "Tapped ${move.uci()}. Verifying..."
                 }
                 return true
             } else {
@@ -526,8 +581,12 @@ class OverlayService : Service() {
 
     private fun applyReadResult(read: BoardRecognizer.ReadResult) {
         val st = read.state ?: return
+        lastReadConfidence = read.confidence
+        lastReadDebug = read.debug
         val sig = boardSignature(st)
         if (sig == lastDetectedSig) return
+
+        // 1) Exact one-move match from current state (best case)
         val inferred = inferMoveByDiff(currentState, st)
         if (inferred != null) {
             currentState = ChessEngine.apply(currentState, inferred)
@@ -537,28 +596,77 @@ class OverlayService : Service() {
             lastBest = null
             boardView?.bestMove = null
             lastDetectedSig = boardSignature(currentState)
+            pendingMoveUci = null
+            sameFailCount = 0
             statusTv?.text = "Detected: ${inferred.uci()} | Turn: ${turnName()}"
             boardView?.state = currentState
             historyTv?.text = "Me: ${whoAmI()} | Turn: ${turnName()}${if (isMyTurn()) " (YOU)" else " (opponent)"}\nHistory: ${if (history.isEmpty()) "-" else history.takeLast(14).joinToString(" ")}"
             return
         }
+
+        // 2) If we recently tapped a move, accept read only if it matches that move result
+        val pending = pendingMoveUci
+        if (pending != null) {
+            val applied = ChessEngine.applyUci(currentState, pending)
+            if (applied != null && boardSignature(applied) == sig) {
+                currentState = applied
+                history.add(pending)
+                redoStack.clear()
+                boardView?.lastMove = ChessEngine.legalMoves(ChessEngine.startPos()).firstOrNull() // dummy not needed
+                lastBest = null
+                boardView?.bestMove = null
+                lastDetectedSig = sig
+                pendingMoveUci = null
+                sameFailCount = 0
+                statusTv?.text = "Verified played: $pending | Turn: ${turnName()}"
+                boardView?.state = currentState
+                return
+            }
+        }
+
+        // 3) Low-confidence snapshot: do NOT overwrite game state
+        if (read.confidence < 0.62f) {
+            statusTv?.text = "Read low confidence (${read.debug}). Not syncing."
+            return
+        }
+
+        // 4) Accept snapshot only if it looks plausible and differs a lot (manual correction / new game)
         val wb = read.whiteBottom
-        if (wb != null) { boardFlipped = !wb; boardView?.flipped = boardFlipped }
+        if (wb != null) {
+            boardFlipped = !wb
+            boardView?.flipped = boardFlipped
+            // guess side only at start position-like snapshot
+            if (looksLikeStart(st)) {
+                mySideWhite = wb
+                spSide?.setSelection(if (mySideWhite) 0 else 1)
+            }
+        }
         st.whiteToMove = currentState.whiteToMove
+        // don't keep bad castles/ep from vision; reset safely
+        st.enPassant = -1
         currentState = st
         lastBest = null
+        boardView?.bestMove = null
         lastDetectedSig = sig
+        statusTv?.text = "Board synced (${read.debug}). Check turn/side."
         boardView?.state = currentState
-        statusTv?.text = "Board read (${read.debug})"
     }
 
     private fun inferMoveByDiff(old: ChessEngine.State, newS: ChessEngine.State): ChessEngine.Move? {
         val legal = ChessEngine.legalMoves(old)
+        val matches = ArrayList<ChessEngine.Move>()
         for (m in legal) {
             val ns = ChessEngine.apply(old, m)
-            if (boardSignature(ns) == boardSignature(newS)) return m
+            if (boardSignature(ns) == boardSignature(newS)) matches.add(m)
         }
-        return null
+        return if (matches.size == 1) matches[0] else null
+    }
+
+    private fun looksLikeStart(s: ChessEngine.State): Boolean {
+        val start = ChessEngine.startPos()
+        var same = 0
+        for (i in 0 until 64) if (s.board[i] == start.board[i]) same++
+        return same >= 56
     }
 
     private fun drawMove(m: ChessEngine.Move) {

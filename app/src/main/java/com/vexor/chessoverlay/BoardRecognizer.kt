@@ -7,10 +7,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Simple vision-based board reader for Chess.com-style boards.
- * No OCR / no ML: classifies each square by average color + occupancy mask.
- * Assumes standard piece colors (white/light pieces, black/dark pieces) on green/cream board.
- * This is heuristic and will not be perfect on all themes, but works for default chess.com theme.
+ * Heuristic board reader for Chess.com-style boards.
+ * No OCR / no ML: classifies each square by background delta + piece brightness/shape.
+ * Best-effort. Confidence is exposed so caller can refuse unsafe auto-moves.
  */
 object BoardRecognizer {
 
@@ -30,15 +29,6 @@ object BoardRecognizer {
             if (sqW < 10f || sqH < 10f) return ReadResult(null, null, 0f, "bad calibration")
 
             val samples = Array(64) { sampleSquare(bitmap, a8, h1, it) ?: return ReadResult(null, null, 0f, "sample out of bounds") }
-            val occupancies = samples.map { it.occupancy }
-            val brightnesses = samples.map { it.pieceBrightness }
-            val sat = samples.map { it.pieceSat }
-            val empties = samples.filter { it.occupancy < 0.10f }
-
-            // Determine orientation by checking typical starting position hints if present
-            val orientation = detectOrientation(samples) ?: boardFlippedHint?.let { !it } ?: true
-            // orientation=true means white-bottom (a1 at bottom). In our index mapping we used a8/h1 in screen coords.
-            // The caller passes a8/h1 as calibrated on screen; we infer mapping from that.
 
             val state = ChessEngine.State()
             for (i in 0 until 64) state.board[i] = '.'
@@ -48,38 +38,39 @@ object BoardRecognizer {
 
             var assigned = 0
             var unsure = 0
+            var pieceCount = 0
             for (i in 0 until 64) {
                 val s = samples[i]
-                if (s.occupancy < 0.11f) {
+                if (s.occupancy < 0.10f) {
                     state.board[i] = '.'
                     continue
                 }
-                val isWhitePiece = s.pieceBrightness > 165f && s.pieceSat < 90f || s.pieceBrightness > 185f
-                val isDarkPiece = s.pieceBrightness < 120f
+                pieceCount++
+                // Chess.com pieces: white pieces are very light/creamy, black pieces dark/brown/black.
                 val pieceColorWhite = when {
-                    isWhitePiece && !isDarkPiece -> true
-                    isDarkPiece && !isWhitePiece -> false
-                    else -> s.pieceBrightness >= 150f
+                    s.pieceBrightness >= 175f -> true
+                    s.pieceBrightness <= 115f -> false
+                    s.pieceBrightness >= 150f && s.pieceSat < 70f -> true
+                    s.pieceBrightness < 150f && s.pieceSat < 70f -> false
+                    else -> s.pieceBrightness >= 145f
                 }
 
                 val piece = classifyPiece(i, s, pieceColorWhite)
                 if (piece == null) {
                     unsure++
-                    state.board[i] = if (pieceColorWhite) 'P' else 'p' // fallback guess
+                    state.board[i] = if (pieceColorWhite) 'P' else 'p'
                 } else {
                     state.board[i] = piece
                     assigned++
                 }
             }
 
-            // Fix kings if missing by best guess
             ensureKings(state)
-
-            // detect side to move roughly: compare center masses / last move unknown => keep as-is (UI/user sets)
-            // detect orientation: if white pieces mostly on top rows in our indexing, board is flipped
             val whiteBottom = inferWhiteBottom(state)
-            val conf = (assigned.toFloat() / 64f).coerceIn(0f, 1f)
-            val dbg = "assigned=$assigned unsure=$unsure whiteBottom=$whiteBottom empties=${empties.size}"
+            val materialOk = sanityScore(state)
+            val confBase = if (pieceCount == 0) 0f else assigned.toFloat() / max(1, pieceCount).toFloat()
+            val conf = (confBase * 0.75f + materialOk * 0.25f).coerceIn(0f, 1f)
+            val dbg = "pieces=$pieceCount assigned=$assigned unsure=$unsure conf=${"%.2f".format(conf)} whiteBottom=$whiteBottom"
             return ReadResult(state, whiteBottom, conf, dbg)
         } catch (e: Exception) {
             return ReadResult(null, null, 0f, "err:${e.message}")
@@ -102,7 +93,7 @@ object BoardRecognizer {
         val yStep = (h1.second - a8.second) / 7f
         val cx = a8.first + col * xStep
         val cy = a8.second + row * yStep
-        val r = (min(abs(xStep), abs(yStep)) * 0.38f).roundToInt().coerceAtLeast(6)
+        val r = (min(abs(xStep), abs(yStep)) * 0.40f).roundToInt().coerceAtLeast(6)
         val x0 = (cx - r).roundToInt().coerceIn(0, bmp.width - 1)
         val x1 = (cx + r).roundToInt().coerceIn(0, bmp.width - 1)
         val y0 = (cy - r).roundToInt().coerceIn(0, bmp.height - 1)
@@ -110,7 +101,6 @@ object BoardRecognizer {
         if (x1 <= x0 || y1 <= y0) return null
 
         var bgR = 0L; var bgG = 0L; var bgB = 0L; var bgN = 0
-        // sample border ring as background reference
         for (x in x0..x1 step 2) {
             val p1 = bmp.getPixel(x, y0); val p2 = bmp.getPixel(x, y1)
             bgR += (p1 shr 16) and 0xff; bgG += (p1 shr 8) and 0xff; bgB += p1 and 0xff; bgN++
@@ -121,8 +111,7 @@ object BoardRecognizer {
             bgR += (p1 shr 16) and 0xff; bgG += (p1 shr 8) and 0xff; bgB += p1 and 0xff; bgN++
             bgR += (p2 shr 16) and 0xff; bgG += (p2 shr 8) and 0xff; bgB += p2 and 0xff; bgN++
         }
-        val br = (bgR / max(1, bgN)).toFloat()
-        val bgc = floatArrayOf(br, (bgG / max(1, bgN)).toFloat(), (bgB / max(1, bgN)).toFloat())
+        val bg = floatArrayOf((bgR / max(1, bgN)).toFloat(), (bgG / max(1, bgN)).toFloat(), (bgB / max(1, bgN)).toFloat())
 
         var total = 0
         var occ = 0
@@ -133,7 +122,7 @@ object BoardRecognizer {
 
         val mx = (x0 + x1) / 2
         val my = (y0 + y1) / 2
-        val innerR = r * 0.70f
+        val innerR = r * 0.72f
         for (y in y0..y1) {
             for (x in x0..x1) {
                 val dx = x - cx
@@ -143,9 +132,12 @@ object BoardRecognizer {
                 val rr = ((p shr 16) and 0xff).toFloat()
                 val gg = ((p shr 8) and 0xff).toFloat()
                 val bb = (p and 0xff).toFloat()
-                val d = abs(rr - bgc[0]) + abs(gg - bgc[1]) + abs(bb - bgc[2])
+                val d = abs(rr - bg[0]) + abs(gg - bg[1]) + abs(bb - bg[2])
+                val lum = (rr + gg + bb) / 3f
+                val bgLum = (bg[0] + bg[1] + bg[2]) / 3f
+                val lumDelta = abs(lum - bgLum)
                 total++
-                val isOcc = d > 55f
+                val isOcc = d > 52f || lumDelta > 35f
                 if (isOcc) {
                     occ++; occR += rr; occG += gg; occB += bb
                     if (y < my) topOcc++
@@ -175,22 +167,20 @@ object BoardRecognizer {
     }
 
     private fun classifyPiece(index: Int, s: SqSample, white: Boolean): Char? {
-        // Heuristic by occupancy profile. Not perfect; tuned for common chess.com piece silhouettes.
         val o = s.occupancy
         val t = s.topDensity
         val c = s.centerDensity
         val p = when {
-            o < 0.11f -> null
-            o > 0.42f && t > 0.45f -> 'q'
-            o > 0.38f && c > 0.45f && t > 0.38f -> 'k'
-            o > 0.34f && t < 0.30f -> 'r'
-            o > 0.30f && t > 0.34f && c < 0.42f -> 'b'
-            o > 0.26f && t > 0.30f -> 'n'
-            o > 0.16f -> 'p'
+            o < 0.10f -> null
+            o > 0.44f && t > 0.46f -> 'q'
+            o > 0.39f && c > 0.44f && t > 0.36f -> 'k'
+            o > 0.35f && t < 0.30f -> 'r'
+            o > 0.31f && t > 0.34f && c < 0.44f -> 'b'
+            o > 0.27f && t > 0.30f && c < 0.50f -> 'n'
+            o > 0.14f -> 'p'
             else -> 'p'
         } ?: return null
         var piece = if (white) p.uppercaseChar() else p
-        // rank-based pawn sanity
         val row = index / 8
         if (piece.lowercaseChar() == 'p') {
             if ((white && row == 0) || (!white && row == 7)) piece = if (white) 'Q' else 'q'
@@ -216,21 +206,39 @@ object BoardRecognizer {
         for (i in 0 until 64) {
             val p = state.board[i]
             val row = i / 8
-            if (p.isUpperCase()) whiteScore += (7 - row) // bottom rows are higher index
+            if (p.isUpperCase()) whiteScore += (7 - row)
             if (p.isLowerCase()) blackScore += row
         }
-        // in our indexing row 7 is bottom (rank 1). white-bottom => white pieces should have larger (7-row) sum
         return whiteScore >= blackScore
     }
 
-    private fun detectOrientation(samples: Array<SqSample>): Boolean? {
-        // If bottom row looks more occupied than top, likely white-bottom in normal start; weak hint only.
-        val top = (0..7).sumOf { samples[it].occupancy.toDouble() }
-        val bottom = (56..63).sumOf { samples[it].occupancy.toDouble() }
-        return when {
-            bottom - top > 0.5 -> true
-            top - bottom > 0.5 -> false
-            else -> null
+    private fun sanityScore(state: ChessEngine.State): Float {
+        var score = 0f
+        var whiteKings = 0
+        var blackKings = 0
+        var whitePawns = 0
+        var blackPawns = 0
+        var whiteTotal = 0
+        var blackTotal = 0
+        for (i in 0 until 64) {
+            val p = state.board[i]
+            if (p == '.') continue
+            if (p.isUpperCase()) {
+                whiteTotal++
+                if (p == 'K') whiteKings++
+                if (p == 'P') whitePawns++
+            } else {
+                blackTotal++
+                if (p == 'k') blackKings++
+                if (p == 'p') blackPawns++
+            }
         }
+        if (whiteKings == 1) score += 0.35f
+        if (blackKings == 1) score += 0.35f
+        if (whiteTotal in 1..16) score += 0.1f
+        if (blackTotal in 1..16) score += 0.1f
+        if (whitePawns <= 8) score += 0.05f
+        if (blackPawns <= 8) score += 0.05f
+        return score.coerceIn(0f, 1f)
     }
 }
