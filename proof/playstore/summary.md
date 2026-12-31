@@ -1,0 +1,21 @@
+# Play Store emulator job
+
+- run: `53029807764` attempt `1`
+- commit: `ee9f1ca5f58d487d92c87253d6c19eec35d15f6f`
+- system image: `system-images;android-30;google_apis_playstore;x86_64` (Play Store image)
+- KVM: usable by the emulator (`emulator -accel-check`)
+- Emulator booted with `-gpu swiftshader_indirect`
+- `com.android.vending` (Play Store) is installed: **yes**
+- Play Store version: `versionCode=82043300 minSdk=16 targetSdk=29`
+- screenshot: `screenshots/03-playstore.png`
+- screenshot: `screenshots/04-app-on-playstore-image.png` (the app on the Play Store image)
+
+## BLOCKED: Google account sign-in and Play Store install
+
+Not attempted. Missing: `PLAY_ACCOUNT_EMAIL,PLAY_ACCOUNT_PASSWORD,PLAY_APP_PACKAGE`.
+
+What this needs:
+1. A Google account that can sign in to the Play Store, added as repo secrets `PLAY_ACCOUNT_EMAIL` and `PLAY_ACCOUNT_PASSWORD` (a dedicated test account, never his main one).
+2. The Play Store package id of the app to install, added as `PLAY_APP_PACKAGE` (for example `com.chess`).
+
+Two-factor prompts, a device-approval tap, or Play's own first-run dialogs can still stop an unattended sign-in, so that path is written but has never been run here. It stays off until the secrets exist.
