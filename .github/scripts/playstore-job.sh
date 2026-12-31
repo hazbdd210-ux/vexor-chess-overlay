@@ -73,9 +73,11 @@ missing=()
 
 if [ "${#missing[@]}" -gt 0 ]; then
   say ""
-  say "## BLOCKED: Google account sign-in and Play Store install"
+  say "## Optional path, not part of the proof: Google account sign-in and a Play Store install"
   say ""
   say "Not attempted. Missing: \`$(IFS=', '; echo "${missing[*]}")\`."
+  say ""
+  say "This is no longer required for the app proof. The emulator-proof job installs the real chess.com app from a public mirror and proves the overlay on top of it, so nothing here blocks that."
   say ""
   say "What this needs:"
   say "1. A Google account that can sign in to the Play Store, added as repo secrets \`PLAY_ACCOUNT_EMAIL\` and \`PLAY_ACCOUNT_PASSWORD\` (a dedicated test account, never his main one)."

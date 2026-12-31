@@ -7,6 +7,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib-emulator.sh
 source "$HERE/lib-emulator.sh"
+# shellcheck source=chesscom-step.sh
+source "$HERE/chesscom-step.sh"
 
 APP_ID="${APP_ID:-com.vexor.chessoverlay}"
 MAIN_ACTIVITY="${MAIN_ACTIVITY:-$APP_ID/.MainActivity}"
@@ -96,6 +98,12 @@ $ADB exec-out screencap -p > "$ARTIFACTS_DIR/screenshots/02-after-start.png"
 say "- screenshot: \`screenshots/02-after-start.png\` ($(stat -c%s "$ARTIFACTS_DIR/screenshots/02-after-start.png") bytes)"
 $ADB shell uiautomator dump /sdcard/ui-after.xml 2>&1 | tee "$ARTIFACTS_DIR/uiautomator-dump-2.txt" || true
 $ADB pull /sdcard/ui-after.xml "$ARTIFACTS_DIR/ui-after-start.xml" 2>&1 | tee -a "$ARTIFACTS_DIR/uiautomator-dump-2.txt" || true
+
+step "real chess.com app: install, launch, then overlay over it"
+download_chesscom
+install_chesscom
+launch_chesscom
+chesscom_with_overlay
 
 step "process, overlay and crash evidence"
 $ADB shell pidof "$APP_ID" > "$ARTIFACTS_DIR/pid.txt" 2>/dev/null || true
