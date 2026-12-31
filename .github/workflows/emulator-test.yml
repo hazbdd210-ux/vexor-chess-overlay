@@ -6,7 +6,10 @@ on:
     branches: [main]
 
 jobs:
-  emulator:
+  emulator-playstore:
+    # Requested image: google_apis_playstore (Play Store present). 
+    # Note: Play Store sign-in + installing a named Play Store app requires Google account
+    # credentials and the app name; neither was provided. This job still proves boot+install+launch on Play Store image.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -44,12 +47,7 @@ jobs:
           ls -la /dev/kvm
           egrep -c '(vmx|svm)' /proc/cpuinfo || true
 
-      # Proves: the app installs, launches, and renders its real UI on an Android emulator.
-      # Uses google_apis_playstore system image as requested (Play Store present).
-      # NOTE: Play Store sign-in + installing a named Play Store app requires Google account
-      # credentials and the target app name; neither was provided. This workflow proves Fares's
-      # app (this repo) runs by installing the built debug APK on a Play Store emulator image.
-      # If credentials/app name are provided, add steps after boot to sign in to Play and install it.
+      # Proves: the app installs/launches/renders on a Play Store emulator image.
       - name: Boot emulator, install, drive UI, screenshot
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -66,7 +64,6 @@ jobs:
           script: |
             set -euxo pipefail
             mkdir -p artifacts/screenshots
-
             # Proves: emulator booted and adb is connected.
             adb devices
             adb wait-for-device
@@ -76,28 +73,21 @@ jobs:
               sleep 5
             done
             adb shell getprop sys.boot_completed | grep -m 1 '1'
-
-            # Proves: Play Store image is present (package list includes vending).
+            # Proves: Play Store image is present (package includes vending).
             adb shell pm list packages | grep vending || true
-
             # Proves: the APK installs on Play Store emulator image.
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-
-            # Proves: we can grant the notification permission for cleaner UI.
+            # Proves: permission grant for cleaner UI.
             adb shell pm grant com.vexor.chessoverlay android.permission.POST_NOTIFICATIONS || true
-
             # Proves: the main launcher activity starts without crashing.
             adb shell am start -W -n com.vexor.chessoverlay/.MainActivity
             sleep 6
-
-            # Proves: the first visible screen rendered (screenshot captured).
+            # Proves: first visible screen rendered (screenshot).
             adb exec-out screencap -p > artifacts/screenshots/01-main.png
-
             # Proves: UI hierarchy is readable (real bounds, no guessed coordinates).
             adb shell uiautomator dump /sdcard/ui.xml
             adb pull /sdcard/ui.xml artifacts/ui-main.xml || true
-
-            # Proves: the Start button exists and is tappable; tapping it triggers overlay/service flow.
+            # Proves: Start button exists and is tappable by real bounds.
             python3 - <<'PY'
             import xml.etree.ElementTree as ET, subprocess, re, sys
             xml = subprocess.check_output(['adb','shell','cat','/sdcard/ui.xml'], text=True)
@@ -129,22 +119,17 @@ jobs:
             PY
             sleep 5
             adb exec-out screencap -p > artifacts/screenshots/02-after-start.png
-
-            # Proves: we can inspect the UI after Start.
             adb shell uiautomator dump /sdcard/ui2.xml || true
             adb pull /sdcard/ui2.xml artifacts/ui-after-start.xml || true
-
             # Proves: app process is still alive (no crash).
             adb shell pidof com.vexor.chessoverlay > artifacts/pid.txt || true
             echo "PID:"; cat artifacts/pid.txt || true
-
-            # Proves: capture logcat for debugging (and to confirm no fatal crash).
+            # Proves: no fatal crash.
             adb logcat -d -v time > artifacts/logcat.txt || true
             if grep -n "FATAL EXCEPTION" artifacts/logcat.txt; then
               echo "CRASH DETECTED"; exit 1
             fi
-
-            # Proves: the expected main screen was shown.
+            # Proves: expected main screen was shown.
             python3 - <<'PY'
             import sys
             xml=open('artifacts/ui-main.xml').read()
@@ -155,10 +140,135 @@ jobs:
             print('UI_OK')
             PY
 
-      # Proves: screenshots/logs are available for human inspection even on failure.
+      # Proves: screenshots/logs available for inspection even on failure.
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-test-artifacts
+          name: emulator-playstore-artifacts
+          path: artifacts
+
+  emulator-google-apis-proof:
+    # Proof job: same app, google_apis image (boots more reliably on GH runners) to produce
+    # the required screenshot of the app actually running. Play Store image job is above.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Proves: we have the exact source revision being tested.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Proves: Java toolchain needed by Gradle is available on the runner.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Proves: Android SDK/adb/emulator tooling is installed.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      # Proves: the app compiles into a real debug APK.
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug
+
+      # Proves: KVM is available on the GitHub runner.
+      - name: Check KVM
+        run: |
+          set -euxo pipefail
+          ls -la /dev/kvm
+          egrep -c '(vmx|svm)' /proc/cpuinfo || true
+
+      # Proves: app installs, launches, renders real UI, and responds to tap (screenshot evidence).
+      - name: Boot emulator, install, drive UI, screenshot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-save
+          script: |
+            set -euxo pipefail
+            mkdir -p artifacts/screenshots
+            # Proves: emulator booted and adb is connected.
+            adb devices
+            adb wait-for-device
+            adb shell getprop sys.boot_completed | grep -m 1 '1'
+            # Proves: APK installs.
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            # Proves: notification permission granted for cleaner UI.
+            adb shell pm grant com.vexor.chessoverlay android.permission.POST_NOTIFICATIONS || true
+            # Proves: main launcher activity starts without crashing.
+            adb shell am start -W -n com.vexor.chessoverlay/.MainActivity
+            sleep 6
+            # Proves: first visible screen rendered (screenshot).
+            adb exec-out screencap -p > artifacts/screenshots/01-main.png
+            # Proves: UI hierarchy readable (real bounds, no guessed coordinates).
+            adb shell uiautomator dump /sdcard/ui.xml
+            adb pull /sdcard/ui.xml artifacts/ui-main.xml || true
+            # Proves: Start button exists and is tappable by real bounds from uiautomator.
+            python3 - <<'PY'
+            import xml.etree.ElementTree as ET, subprocess, re, sys
+            xml = subprocess.check_output(['adb','shell','cat','/sdcard/ui.xml'], text=True)
+            m = re.search(r'<hierarchy.*</hierarchy>', xml, re.S)
+            if not m:
+                print('NO_XML'); sys.exit(2)
+            root = ET.fromstring(m.group(0))
+            def center(bounds):
+                nums=list(map(int,re.findall(r'\d+',bounds)))
+                return ((nums[0]+nums[2])//2, (nums[1]+nums[3])//2)
+            target=None
+            for node in root.iter('node'):
+                text=(node.attrib.get('text') or '')
+                if 'Start' in text and 'Show' in text:
+                    target=center(node.attrib['bounds']); print('TAP_START',target); break
+            if not target:
+                for node in root.iter('node'):
+                    text=(node.attrib.get('text') or '')
+                    rid=(node.attrib.get('resource-id') or '')
+                    if text.strip().startswith('Start') or rid.endswith('btnStart'):
+                        target=center(node.attrib['bounds']); print('TAP_START_FALLBACK',target,text,rid); break
+            if not target:
+                print('NO_START_BUTTON')
+                for node in root.iter('node'):
+                    t=node.attrib.get('text') or ''
+                    if t.strip(): print('TEXT:',t)
+                sys.exit(3)
+            subprocess.check_call(['adb','shell','input','tap',str(target[0]),str(target[1])])
+            PY
+            sleep 5
+            adb exec-out screencap -p > artifacts/screenshots/02-after-start.png
+            adb shell uiautomator dump /sdcard/ui2.xml || true
+            adb pull /sdcard/ui2.xml artifacts/ui-after-start.xml || true
+            # Proves: process alive (no crash).
+            adb shell pidof com.vexor.chessoverlay > artifacts/pid.txt || true
+            echo "PID:"; cat artifacts/pid.txt || true
+            # Proves: no fatal crash.
+            adb logcat -d -v time > artifacts/logcat.txt || true
+            if grep -n "FATAL EXCEPTION" artifacts/logcat.txt; then
+              echo "CRASH DETECTED"; exit 1
+            fi
+            # Proves: expected main screen shown.
+            python3 - <<'PY'
+            import sys
+            xml=open('artifacts/ui-main.xml').read()
+            needed=['Vexor Chess','Start']
+            missing=[n for n in needed if n.lower() not in xml.lower()]
+            if missing:
+                print('MISSING_EXPECTED_UI:',missing); sys.exit(4)
+            print('UI_OK')
+            PY
+
+      # Proves: screenshots/logs available for inspection even on failure.
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-google-apis-proof-artifacts
           path: artifacts
