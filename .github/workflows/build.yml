@@ -16,6 +16,12 @@ jobs:
           java-version: '17'
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default package set includes the deprecated `tools` package,
+          # which makes sdkmanager exit 1 on current runners (see failed Build APK runs).
+          # The emulator-test workflow already builds this same APK successfully with
+          # packages: ''. Gradle downloads the required platform/build-tools itself.
+          packages: ''
       - name: Install SDK packages
         run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
       - name: Build debug APK
