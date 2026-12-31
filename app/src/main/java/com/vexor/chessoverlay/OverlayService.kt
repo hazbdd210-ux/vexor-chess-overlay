@@ -609,17 +609,19 @@ class OverlayService : Service() {
         if (pending != null) {
             val applied = ChessEngine.applyUci(currentState, pending)
             if (applied != null && boardSignature(applied) == sig) {
+                val played = ChessEngine.legalMoves(currentState).find { it.uci() == pending }
                 currentState = applied
                 history.add(pending)
                 redoStack.clear()
-                boardView?.lastMove = ChessEngine.legalMoves(ChessEngine.startPos()).firstOrNull() // dummy not needed
+                boardView?.lastMove = played
                 lastBest = null
                 boardView?.bestMove = null
-                lastDetectedSig = sig
+                lastDetectedSig = boardSignature(currentState)
                 pendingMoveUci = null
                 sameFailCount = 0
                 statusTv?.text = "Verified played: $pending | Turn: ${turnName()}"
                 boardView?.state = currentState
+                historyTv?.text = "Me: ${whoAmI()} | Turn: ${turnName()}${if (isMyTurn()) " (YOU)" else " (opponent)"}\nHistory: ${if (history.isEmpty()) "-" else history.takeLast(14).joinToString(" ")}"
                 return
             }
         }
