@@ -95,6 +95,56 @@ class AutoPilotService : Service() {
 
     private fun boardStr(s: ChessEngine.State): String = String(s.board)
 
+    private fun logLine(line: String) {
+        Log.i(TAG, line)
+        try {
+            val f = java.io.File(filesDir, "vexor-game.log")
+            if (f.length() > 2_000_000) f.delete()
+            f.appendText("${System.currentTimeMillis()} $line\n")
+        } catch (_: Exception) {}
+    }
+
+    private fun setNotif(text: String) {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NID, notif(text))
+        } catch (_: Exception) {}
+    }
+
+    /** Small mainline book: if the game so far matches a prefix, play the next book move. */
+    private val book: List<List<String>> = listOf(
+        listOf("e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7"),
+        listOf("e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4"),
+        listOf("e2e4","e7e5","g1f3","b8c6","d2d4","e5d4","f3d4","g8f6","d4c6","b7c6"),
+        listOf("e2e4","c7c5","g1f3","d7d6","d2d4","c5d4","f3d4","g8f6","b1c3","a7a6"),
+        listOf("e2e4","c7c5","g1f3","b8c6","d2d4","c5d4","f3d4","g8f6","b1c3","e7e5"),
+        listOf("e2e4","e7e6","d2d4","d7d5","b1c3","g8f6","e4e5","f6d7"),
+        listOf("e2e4","c7c6","d2d4","d7d5","b1c3","d5e4","c3e4","c8f5"),
+        listOf("e2e4","d7d5","e4d5","d8d5","b1c3","d5a5","d2d4","g8f6"),
+        listOf("d2d4","d7d5","c2c4","e7e6","b1c3","g8f6","c1g5","f8e7"),
+        listOf("d2d4","d7d5","c2c4","c7c6","g1f3","g8f6","b1c3","d5c4"),
+        listOf("d2d4","g8f6","c2c4","g7g6","b1c3","f8g7","e2e4","d7d6"),
+        listOf("d2d4","g8f6","c2c4","e7e6","g1f3","b7b6","g2g3","c8b7"),
+        listOf("g1f3","d7d5","g2g3","g8f6","f1g2","e7e6","e1g1","f8e7"),
+        listOf("c2c4","e7e5","b1c3","g8f6","g2g3","d7d5","c4d5","f6d5")
+    )
+    private val movesSoFar = ArrayList<String>()
+
+    private fun bookMove(): String? {
+        var best: String? = null
+        for (line in book) {
+            if (line.size <= movesSoFar.size) continue
+            var ok = true
+            for (i in movesSoFar.indices) if (line[i] != movesSoFar[i]) { ok = false; break }
+            if (!ok) continue
+            val cand = line[movesSoFar.size]
+            if (ChessEngine.applyUci(state, cand) == null) continue
+            best = cand
+            break
+        }
+        return best
+    }
+
     private suspend fun runLoop() {
         BoardReader.ensureTemplates(this)
         Log.i(TAG, "autopilot start myWhite=$myWhite moveTime=$moveTimeMs")
@@ -180,7 +230,8 @@ class AutoPilotService : Service() {
                         } else delay(700)
                     } else {
                         if (System.currentTimeMillis() - idleSince > 30000) {
-                            Log.i(TAG, "no opponent move for 30s (game over?) fen=${ChessEngine.toFen(state)}")
+                            logLine("IDLE30 fen=${ChessEngine.toFen(state)} moves=$movesPlayed")
+                            setNotif("idle: game may be over after $movesPlayed moves")
                             idleSince = System.currentTimeMillis()
                         }
                         delay(400)
@@ -194,16 +245,19 @@ class AutoPilotService : Service() {
                             pendingMove = null
                             moveFailures = 0
                             movesPlayed++
+                            movesSoFar.add(pending)
                             idleSince = System.currentTimeMillis()
-                            Log.i(TAG, "CONFIRMED my move #$movesPlayed $pending -> ${ChessEngine.toFen(state)}")
+                            logLine("MYMOVE $pending #$movesPlayed fen=${ChessEngine.toFen(state)}")
+                            setNotif("move $movesPlayed: $pending")
                             continue
                         }
                     }
                     val m = findMoveTo(expected, rd.board)
                     if (m != null) {
                         state = ChessEngine.apply(state, m)
+                        movesSoFar.add(m.uci())
                         idleSince = System.currentTimeMillis()
-                        Log.i(TAG, "opponent played ${m.uci()} -> ${ChessEngine.toFen(state)}")
+                        logLine("OPPMOVE ${m.uci()} fen=${ChessEngine.toFen(state)}")
                     } else {
                         desync++
                         Log.w(TAG, "DESYNC read=${rd.board} expected=$expected ${rd.debug}")
@@ -243,6 +297,10 @@ class AutoPilotService : Service() {
     }
 
     private fun bestMoveUci(): String? {
+        bookMove()?.let { bm ->
+            logLine("BOOK $bm (plies=${movesSoFar.size})")
+            return bm
+        }
         if (stockfish == null) stockfish = StockfishEngine(this)
         val sf = stockfish!!
         if (!sf.isReady()) {
@@ -258,7 +316,7 @@ class AutoPilotService : Service() {
             Log.e(TAG, "no best move (fen=$fen)")
             return null
         }
-        Log.i(TAG, "THINK $uci cp=${res.scoreCp} mate=${res.mate} depth=${res.depth} fen=$fen")
+        logLine("THINK $uci cp=${res.scoreCp} mate=${res.mate} depth=${res.depth} fen=$fen")
         return uci
     }
 
