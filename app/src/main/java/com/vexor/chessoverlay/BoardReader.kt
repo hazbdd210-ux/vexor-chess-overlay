@@ -55,7 +55,7 @@ object BoardReader {
         }
     }
 
-    /** Find the board rectangle by taking the two most common flat colours on screen. */
+    /** Find the board rectangle: the largest square region made of two flat colours. */
     fun detectRect(bmp: Bitmap): Rect? {
         val w = bmp.width; val h = bmp.height
         val px = IntArray(w * h)
@@ -66,38 +66,37 @@ object BoardReader {
             var x = 0
             while (x < w) {
                 val p = px[y * w + x] and 0xFFFFFF
-                val key = (p shr 3) or ((p shr 13) shl 9) // coarse quantise
+                val key = (p shr 3) or ((p shr 13) shl 9)
                 counts[key] = (counts[key] ?: 0) + 1
                 x += 4
             }
             y += 4
         }
-        val top = counts.entries.sortedByDescending { it.value }.take(2)
-        if (top.size < 2) return null
-        val c1 = top[0].key; val c2 = top[1].key
-        fun match(p: Int): Boolean {
-            val k = (p shr 3) or ((p shr 13) shl 9)
-            return k == c1 || k == c2
-        }
-        var x1 = w; var x2 = -1; var y1 = h; var y2 = -1
-        var cnt = 0
-        y = 0
-        while (y < h) {
-            var x = 0
-            while (x < w) {
-                if (match(px[y * w + x] and 0xFFFFFF)) {
-                    cnt++
-                    if (x < x1) x1 = x; if (x > x2) x2 = x
-                    if (y < y1) y1 = y; if (y > y2) y2 = y
+        val cands = counts.entries.sortedByDescending { it.value }.take(6)
+        for (c in cands) {
+            var x1 = w; var x2 = -1; var y1 = h; var y2 = -1; var cnt = 0
+            y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val p = px[y * w + x] and 0xFFFFFF
+                    val k = (p shr 3) or ((p shr 13) shl 9)
+                    if (k == c.key) {
+                        cnt++
+                        if (x < x1) x1 = x; if (x > x2) x2 = x
+                        if (y < y1) y1 = y; if (y > y2) y2 = y
+                    }
+                    x += 2
                 }
-                x += 2
+                y += 2
             }
-            y += 2
+            val bw = x2 - x1 + 1; val bh = y2 - y1 + 1
+            if (bw < w * 0.5f) continue
+            if (bh < bw * 0.93f || bh > bw * 1.07f) continue
+            if (cnt < (w * h) / 40) continue
+            return Rect(x1.toFloat(), y1.toFloat(), bw / 8f)
         }
-        if (cnt < (w * h) / 20) return null
-        val bw = x2 - x1 + 1; val bh = y2 - y1 + 1
-        if (bw < w * 0.5f || bh < bw * 0.85f || bh > bw * 1.15f) return null
-        return Rect(x1.toFloat(), y1.toFloat(), bw / 8f)
+        return null
     }
 
     fun read(pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
