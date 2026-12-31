@@ -1,0 +1,27 @@
+--- visible text and ids in artifacts/ui-main.xml ---
+  text='' id='com.vexor.chessoverlay:id/action_bar_root' bounds=[0,145][1080,2072]
+  text='' id='android:id/content' bounds=[0,145][1080,2072]
+  text='Vexor Chess' id='' bounds=[55,200][489,303]
+  text='Chess.com overlay helper (Stockfish + algorithms)' id='' bounds=[55,314][921,367]
+  text='Permissions:\n• Overlay: OK\n• Accessibility (auto tap/read): MISSING\n• Notifications: OK\n\nSupported: Samsung A53 / Android 11+. For best auto-play enable Overlay + Accessibility, then calibrate a8/h1.' id='com.vexor.chessoverlay:id/statusText' bounds=[55,411][1025,864]
+  text='1) Give Overlay Permission' id='com.vexor.chessoverlay:id/btnPermission' bounds=[55,908][1025,1040]
+  text='2) Enable Accessibility (auto tap/read)' id='com.vexor.chessoverlay:id/btnAccessibility' bounds=[55,1068][1025,1200]
+  text='3) Allow Notifications' id='com.vexor.chessoverlay:id/btnNotif' bounds=[55,1228][1025,1360]
+  text='Start (Show 3 Buttons)' id='com.vexor.chessoverlay:id/btnStart' bounds=[55,1404][1025,1536]
+  text='Open Chess.com' id='com.vexor.chessoverlay:id/btnOpenChess' bounds=[55,1564][1025,1696]
+  text='How it works:\n• Auto: reads board, calculates best move, taps it for you on Chess.com.\n• Guide: shows you the best move (arrow) but does not tap.\n• Stop: pauses.\n\nFirst time setup on Chess.com match: press Calibrate (inside overlay menu) and tap center of square a8 then h1. Choose your side (White/Black).\n\nNote: Auto-read is best-effort (depends on board theme/calibration). You can also sync by tapping moves on the built-in board.' id='' bounds=[55,1751][1025,2072]
+  text='' id='android:id/statusBarBackground' bounds=[0,0][1080,145]
+  text='' id='android:id/navigationBarBackground' bounds=[0,0][0,0]
+UI_TEXT_OK: ['Vexor Chess', 'Start'] present
+TAP_START label='Start (Show 3 Buttons)' centre=(540,1470)
+Traceback (most recent call last):
+  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 102, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 96, in main
+    adb("shell", "input", "tap", str(x), str(y), check=True)
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 23, in adb
+    return subprocess.run(["adb", "-s", ADB_SERIAL, *args], check=True, **kwargs)
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: subprocess.run() got multiple values for keyword argument 'check'
