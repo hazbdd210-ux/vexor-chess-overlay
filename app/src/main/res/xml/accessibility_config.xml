@@ -5,6 +5,7 @@
     android:accessibilityFlags="flagDefault|flagReportViewIds"
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_desc"
     android:notificationTimeout="100"
     android:summary="@string/accessibility_summary" />
