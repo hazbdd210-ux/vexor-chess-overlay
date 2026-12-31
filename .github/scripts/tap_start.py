@@ -20,7 +20,8 @@ START_LABEL_HINTS = ("start", "btnstart")
 
 
 def adb(*args, **kwargs):
-    return subprocess.run(["adb", "-s", ADB_SERIAL, *args], check=True, **kwargs)
+    kwargs.setdefault("check", True)
+    return subprocess.run(["adb", "-s", ADB_SERIAL, *args], **kwargs)
 
 
 def dump_texts(root):
@@ -93,7 +94,7 @@ def main():
 
     x, y = target
     print("TAP_START label=%r centre=(%d,%d)" % (label, x, y))
-    adb("shell", "input", "tap", str(x), str(y), check=True)
+    adb("shell", "input", "tap", str(x), str(y))
     print("TAP_SENT")
     return 0
 

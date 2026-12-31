@@ -50,7 +50,12 @@ say "- \`adb install -r\`: Success"
 step "grant overlay permission so Start can actually run"
 # SYSTEM_ALERT_WINDOW is not a runtime permission; appops is the adb-settable switch.
 $ADB shell appops set "$APP_ID" SYSTEM_ALERT_WINDOW allow 2>&1 | tee "$ARTIFACTS_DIR/appops-overlay.txt" || true
-$ADB shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2>&1 | tee -a "$ARTIFACTS_DIR/appops-overlay.txt" || true
+sdk=$($ADB shell getprop ro.build.version.sdk | tr -d '\r\n')
+if [ "${sdk:-0}" -ge 33 ] 2>/dev/null; then
+  $ADB shell pm grant "$APP_ID" android.permission.POST_NOTIFICATIONS 2>&1 | tee -a "$ARTIFACTS_DIR/appops-overlay.txt" || true
+else
+  echo "POST_NOTIFICATIONS does not exist below API 33 (sdk=$sdk); not granted" | tee -a "$ARTIFACTS_DIR/appops-overlay.txt"
+fi
 
 step "launch $MAIN_ACTIVITY"
 $ADB shell am start -W -n "$MAIN_ACTIVITY" 2>&1 | tee "$ARTIFACTS_DIR/am-start.txt"

@@ -91,7 +91,7 @@ install_sdk() {
     || { tail -40 "$ARTIFACTS_DIR/sdkmanager-install.log"; die "sdkmanager could not install $SYSTEM_IMAGE"; }
   [ -x "$EMU_BIN" ] || die "emulator binary not found at $EMU_BIN after install"
   adb version | tee "$ARTIFACTS_DIR/adb-version.txt"
-  "$EMU_BIN" -version | tee "$ARTIFACTS_DIR/emulator-version.txt"
+  "$EMU_BIN" -version 2>&1 | tee "$ARTIFACTS_DIR/emulator-version.txt"
 }
 
 create_avd() {
@@ -220,5 +220,5 @@ post_boot_setup() {
   # Dismiss any "System UI isn't responding" dialog that would cover the app.
   $ADB shell input keyevent KEYCODE_BACK || true
   sleep 2
-  $ADB shell dumpsys window windows 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | tee "$ARTIFACTS_DIR/focus-after-boot.txt" || true
+  $ADB shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' | tee "$ARTIFACTS_DIR/focus-after-boot.txt" || true
 }
