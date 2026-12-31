@@ -1,7 +1,7 @@
 # Play Store emulator job
 
-- run: `53030619311` attempt `1`
-- commit: `9f41503816be697f633ca5f91048f59357fefae3`
+- run: `53031764742` attempt `1`
+- commit: `58129b4c04f1857f439c9b4496de49d26f0ea528`
 - system image: `system-images;android-30;google_apis_playstore;x86_64` (Play Store image)
 - KVM: usable by the emulator (`emulator -accel-check`)
 - Emulator booted with `-gpu swiftshader_indirect`
@@ -10,9 +10,11 @@
 - screenshot: `screenshots/03-playstore.png`
 - screenshot: `screenshots/04-app-on-playstore-image.png` (the app on the Play Store image)
 
-## BLOCKED: Google account sign-in and Play Store install
+## Optional path, not part of the proof: Google account sign-in and a Play Store install
 
 Not attempted. Missing: `PLAY_ACCOUNT_EMAIL,PLAY_ACCOUNT_PASSWORD,PLAY_APP_PACKAGE`.
+
+This is no longer required for the app proof. The emulator-proof job installs the real chess.com app from a public mirror and proves the overlay on top of it, so nothing here blocks that.
 
 What this needs:
 1. A Google account that can sign in to the Play Store, added as repo secrets `PLAY_ACCOUNT_EMAIL` and `PLAY_ACCOUNT_PASSWORD` (a dedicated test account, never his main one).
