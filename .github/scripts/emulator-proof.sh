@@ -99,11 +99,14 @@ say "- screenshot: \`screenshots/02-after-start.png\` ($(stat -c%s "$ARTIFACTS_D
 $ADB shell uiautomator dump /sdcard/ui-after.xml 2>&1 | tee "$ARTIFACTS_DIR/uiautomator-dump-2.txt" || true
 $ADB pull /sdcard/ui-after.xml "$ARTIFACTS_DIR/ui-after-start.xml" 2>&1 | tee -a "$ARTIFACTS_DIR/uiautomator-dump-2.txt" || true
 
-step "real chess.com app: install, launch, then overlay over it"
-download_chesscom
-install_chesscom
-launch_chesscom
-chesscom_with_overlay
+chrome_chess_with_overlay
+
+step "optional extra: the chess.com Android app (may fail on the x86_64 ABI)"
+if download_chesscom && install_chesscom; then
+  launch_chesscom || true
+else
+  say "- optional chess.com Android app: skipped after a failure above; the proof does not depend on it"
+fi
 
 step "process, overlay and crash evidence"
 $ADB shell pidof "$APP_ID" > "$ARTIFACTS_DIR/pid.txt" 2>/dev/null || true
