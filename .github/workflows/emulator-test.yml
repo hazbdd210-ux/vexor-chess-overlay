@@ -24,6 +24,8 @@ jobs:
       # Proves: Android SDK/adb/emulator tooling is installed.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       # Proves: the app compiles into a real debug APK (build != run, but we need the APK).
       - name: Build debug APK
