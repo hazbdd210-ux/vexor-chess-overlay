@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Vexor Chess Overlay</string>
+    <string name="start_overlay">Start Overlay</string>
+    <string name="stop_overlay">Stop Overlay</string>
+    <string name="grant_overlay">Grant Overlay Permission</string>
+    <string name="open_chess">Open Chess.com</string>
+    <string name="status_ready">Ready. Grant overlay permission, then start overlay.</string>
+    <string name="status_running">Overlay running.</string>
+    <string name="status_permission">Overlay permission required.</string>
+    <string name="accessibility_desc">Allows Vexor Chess Overlay to tap chess squares on screen when Auto-Play is enabled.</string>
+    <string name="accessibility_summary">Vexor Chess auto-tap for moves</string>
+    <string name="hint">How to use:
+1) Grant overlay permission.
+2) (For auto-move on Chess.com) Enable Accessibility service: Vexor Chess Overlay.
+3) Start overlay.
+4) Open Chess.com and start a match (or play on the built-in board).
+5) Calibrate board corners: tap Set A8 then touch a8 square on Chess.com board, then Set H1 and touch h1.
+6) Pick side/algorithm/depth/time.
+7) Tap Best Move (shows arrow). Tap Play Move to apply on engine board and (if Auto-Tap enabled + accessibility on) tap the move on Chess.com.
+8) Auto mode: computes + applies + taps moves automatically. You can also play directly on the built-in board.
+
+Note: Auto-detect of opponent moves from Chess.com screen is not included (needs screen capture/OCR). Sync by tapping opponent move on built-in board or using Apply Moves/FEN.</string>
+</resources>
