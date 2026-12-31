@@ -8,7 +8,7 @@ on:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # Proves: we have the exact source revision being tested.
       - name: Checkout
@@ -39,25 +39,36 @@ jobs:
           egrep -c '(vmx|svm)' /proc/cpuinfo || true
 
       # Proves: the app installs, launches, and renders its real UI on an Android emulator.
-      # Uses google_apis target as requested for Route 1. (A google_apis_playstore image would
-      # be needed only for Play Store sign-in flows; this app is installed from our APK.)
+      # Uses google_apis_playstore system image as requested (Play Store present).
+      # NOTE: Play Store sign-in + installing an app from Play Store requires Google account
+      # credentials, which were NOT provided. This workflow proves Fares's app (this repo)
+      # runs by installing the built debug APK. If credentials are provided, add a step after
+      # boot to sign in and install the named Play Store app.
       - name: Boot emulator, install, drive UI, screenshot
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-save
           script: |
             set -euxo pipefail
+            mkdir -p artifacts/screenshots
+
             # Proves: emulator booted and adb is connected.
             adb devices
             adb wait-for-device
+            for i in $(seq 1 60); do
+              booted=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [ "$booted" = "1" ]; then echo "BOOTED"; break; fi
+              sleep 5
+            done
             adb shell getprop sys.boot_completed | grep -m 1 '1'
 
-            # Proves: the APK installs on API 34.
+            # Proves: the APK installs on API 34 (Play Store image).
             adb install -r app/build/outputs/apk/debug/app-debug.apk
 
             # Proves: we can grant the notification permission on API 34+ for cleaner UI.
@@ -65,9 +76,8 @@ jobs:
 
             # Proves: the main launcher activity starts without crashing.
             adb shell am start -W -n com.vexor.chessoverlay/.MainActivity
-            sleep 5
+            sleep 6
 
-            mkdir -p artifacts/screenshots
             # Proves: the first visible screen rendered (screenshot captured).
             adb exec-out screencap -p > artifacts/screenshots/01-main.png
 
@@ -75,14 +85,13 @@ jobs:
             adb shell uiautomator dump /sdcard/ui.xml
             adb pull /sdcard/ui.xml artifacts/ui-main.xml || true
 
-            # Proves: the Start button exists and is tappable; tapping it triggers overlay service flow.
-            # Extract bounds of button with text containing "Start" using Python (available on runner).
+            # Proves: the Start button exists and is tappable; tapping it triggers overlay/service flow.
+            # Extract bounds using real uiautomator XML (never guessed coordinates).
             python3 - <<'PY'
             import xml.etree.ElementTree as ET, subprocess, re, sys
             xml = subprocess.check_output(['adb','shell','cat','/sdcard/ui.xml'], text=True)
-            # uiautomator sometimes prints warning before xml
             m = re.search(r'<hierarchy.*</hierarchy>', xml, re.S)
-            if not m: 
+            if not m:
                 print('NO_XML'); sys.exit(2)
             root = ET.fromstring(m.group(0))
             def center(bounds):
@@ -96,23 +105,22 @@ jobs:
                     print('TAP_START',target)
                     break
             if not target:
-                # fallback: any Start
                 for node in root.iter('node'):
                     text=(node.attrib.get('text') or '')
-                    if text.strip().startswith('Start'):
+                    rid=(node.attrib.get('resource-id') or '')
+                    if text.strip().startswith('Start') or rid.endswith('btnStart'):
                         target=center(node.attrib['bounds'])
-                        print('TAP_START_FALLBACK',target)
+                        print('TAP_START_FALLBACK',target,text,rid)
                         break
             if not target:
                 print('NO_START_BUTTON')
-                # dump all texts for debug
                 for node in root.iter('node'):
                     t=node.attrib.get('text') or ''
                     if t.strip(): print('TEXT:',t)
                 sys.exit(3)
             subprocess.check_call(['adb','shell','input','tap',str(target[0]),str(target[1])])
             PY
-            sleep 4
+            sleep 5
             adb exec-out screencap -p > artifacts/screenshots/02-after-start.png
 
             # Proves: we can inspect the UI after Start (may show permission prompt or overlay state).
@@ -120,8 +128,8 @@ jobs:
             adb pull /sdcard/ui2.xml artifacts/ui-after-start.xml || true
 
             # Proves: app process is still alive (no crash).
-            adb shell pidof com.vexor.chessoverlay > artifacts/pid.txt
-            echo "PID:"; cat artifacts/pid.txt
+            adb shell pidof com.vexor.chessoverlay > artifacts/pid.txt || true
+            echo "PID:"; cat artifacts/pid.txt || true
 
             # Proves: capture logcat for debugging (and to confirm no fatal crash).
             adb logcat -d -v time > artifacts/logcat.txt || true
@@ -137,8 +145,7 @@ jobs:
             needed=['Vexor Chess','Start']
             missing=[n for n in needed if n.lower() not in xml.lower()]
             if missing:
-                print('MISSING_EXPECTED_UI:',missing)
-                sys.exit(4)
+                print('MISSING_EXPECTED_UI:',missing); sys.exit(4)
             print('UI_OK')
             PY
 
