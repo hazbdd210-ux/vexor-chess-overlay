@@ -1,0 +1,2 @@
+    mResumedActivity: ActivityRecord{f5caf83 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t11}
+  ResumedActivity: ActivityRecord{f5caf83 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t11}

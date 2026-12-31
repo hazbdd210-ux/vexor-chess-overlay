@@ -1,20 +1,21 @@
-  Window #0 Window{3c48ec4 u0 pip-dismiss-overlay}:
-  Window #1 Window{94556e6 u0 NavigationBar0}:
-  Window #2 Window{123e358 u0 NotificationShade}:
-  Window #3 Window{d8082ed u0 StatusBar}:
-  Window #4 Window{21f76e1 u0 com.vexor.chessoverlay}:
-  Window #5 Window{d44fba9 u0 com.vexor.chessoverlay}:
-  Window #6 Window{15e92c8 u0 AssistPreviewPanel}:
-  Window #7 Window{fe69531 u0 InputMethod}:
-  Window #8 Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}:
-  Window #9 Window{454be50 u0 com.vexor.chessoverlay/com.vexor.chessoverlay.MainActivity}:
-  Window #10 Window{97d1b03 u0 com.google.android.googlequicksearchbox/android.app.ContextImpl}:
-  Window #11 Window{ed880db u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}:
-  Window #12 Window{6928275 u0 com.android.systemui.ImageWallpaper}:
-  mInputMethodTarget in display# 0 Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}
-  mInputMethodInputTarget in display# 0 Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}
-  inputMethodControlTarget in display# 0 Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}
-  mLastDisplayFreezeDuration=+2s599ms due to Window{94556e6 u0 NavigationBar0}
-  mLastWakeLockHoldingWindow=null mLastWakeLockObscuringWindow=Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}
-  mInputMethodWindow=Window{fe69531 u0 InputMethod}
-  mObscuringWindow=Window{eaf4224 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}
+  Window #0 Window{5d5c2b9 u0 pip-dismiss-overlay}:
+  Window #1 Window{a7d8d13 u0 NavigationBar0}:
+  Window #2 Window{7a0fd75 u0 NotificationShade}:
+  Window #3 Window{7384544 u0 StatusBar}:
+  Window #4 Window{268c2ca u0 com.vexor.chessoverlay}:
+  Window #5 Window{d38ac7d u0 com.vexor.chessoverlay}:
+  Window #6 Window{e956467 u0 AssistPreviewPanel}:
+  Window #7 Window{6fce063 u0 InputMethod}:
+  Window #8 Window{2fad00e u0 com.chess/com.chess.welcome.impl.SignupActivity}:
+  Window #9 Window{9b31af u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity}:
+  Window #10 Window{a0dfa98 u0 com.vexor.chessoverlay/com.vexor.chessoverlay.MainActivity}:
+  Window #11 Window{c0b556f u0 com.google.android.googlequicksearchbox/android.app.ContextImpl}:
+  Window #12 Window{1a89ea2 u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}:
+  Window #13 Window{30197f8 u0 com.android.systemui.ImageWallpaper}:
+  mInputMethodTarget in display# 0 Window{2fad00e u0 com.chess/com.chess.welcome.impl.SignupActivity}
+  mInputMethodInputTarget in display# 0 Window{2fad00e u0 com.chess/com.chess.welcome.impl.SignupActivity}
+  inputMethodControlTarget in display# 0 Window{2fad00e u0 com.chess/com.chess.welcome.impl.SignupActivity}
+  mLastDisplayFreezeDuration=+2s644ms due to Window{a7d8d13 u0 NavigationBar0}
+  mLastWakeLockHoldingWindow=null mLastWakeLockObscuringWindow=Window{13a7e71 u0 Splash Screen com.android.chrome}
+  mInputMethodWindow=Window{6fce063 u0 InputMethod}
+  mObscuringWindow=Window{2fad00e u0 com.chess/com.chess.welcome.impl.SignupActivity}

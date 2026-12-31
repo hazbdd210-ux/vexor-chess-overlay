@@ -1,0 +1,2 @@
+    versionCode=280191 minSdk=28 targetSdk=36
+    versionName=4.10.40-googleplay

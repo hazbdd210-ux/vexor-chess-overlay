@@ -2,7 +2,7 @@ Linux runnervmtxfie 7.0.0-1024-azure #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 
 
 4
                total        used        free      shared  buff/cache   available
-Mem:           15983        2871        9656          49        3844       13111
+Mem:           15983        2980        9548          48        3842       13002
 Swap:           3071           0        3071
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/root       145G   48G   97G  34% /
