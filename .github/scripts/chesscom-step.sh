@@ -141,13 +141,17 @@ launch_chesscom() {
 chesscom_with_overlay() {
   step "bring chess.com back to the front under the running overlay"
   $ADB shell monkey -p "$CHESS_PKG" -c android.intent.category.LAUNCHER 1 > "$ARTIFACTS_DIR/chesscom-relaunch.txt" 2>&1 || true
-  sleep 8
+  sleep 6
+  # Re-trigger overlay service so its panel is (re)shown above the foreground app.
+  $ADB shell am start-foreground-service -n "$APP_ID/.OverlayService" -a start > "$ARTIFACTS_DIR/overlay-restart.txt" 2>&1 \
+    || $ADB shell am startservice -n "$APP_ID/.OverlayService" -a start >> "$ARTIFACTS_DIR/overlay-restart.txt" 2>&1 || true
+  sleep 5
   $ADB shell dumpsys activity activities 2>/dev/null | grep -m2 -E 'mResumedActivity|ResumedActivity' \
     | tee "$ARTIFACTS_DIR/chesscom-resumed-final.txt" || true
   $ADB exec-out screencap -p > "$ARTIFACTS_DIR/screenshots/06-overlay-over-chesscom.png"
   [ -s "$ARTIFACTS_DIR/screenshots/06-overlay-over-chesscom.png" ] \
     || die "the overlay-over-chess.com screenshot came out empty"
-  $ADB shell dumpsys window 2>/dev/null | grep -E "Window\{.*$APP_ID|mCurrentFocus" > "$ARTIFACTS_DIR/windows-final.txt" || true
+  $ADB shell dumpsys window 2>/dev/null | grep -E "Window\\{.*$APP_ID|mCurrentFocus" > "$ARTIFACTS_DIR/windows-final.txt" || true
   local appwin chessfront
   appwin="$(grep -c "$APP_ID" "$ARTIFACTS_DIR/windows-final.txt" 2>/dev/null || echo 0)"
   chessfront="$(grep -c "$CHESS_PKG" "$ARTIFACTS_DIR/chesscom-resumed-final.txt" 2>/dev/null || echo 0)"

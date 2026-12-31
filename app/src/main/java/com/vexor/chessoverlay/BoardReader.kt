@@ -1,0 +1,205 @@
+package com.vexor.chessoverlay
+
+import android.content.Context
+import android.graphics.Bitmap
+import java.io.DataInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Pixel board reader for the chess.com app (and any board with two flat square colours).
+ *
+ * Algorithm: for every square take an NxN sample of the square, estimate the square
+ * background colour from its border ring, subtract it, normalise the result and compare
+ * (cosine) against 24 templates (12 pieces x 2 square parities) shipped in assets/pieces.bin.
+ * Templates were generated with exactly the same integer sampling as here.
+ */
+object BoardReader {
+
+    private const val N = 64
+    private const val INSET = 0.84
+    private const val B = 3
+    private const val OCC_THRESHOLD = 900.0f
+    const val PIECES = "PNBRQKpnbrqk"
+
+    data class Rect(val x0: Float, val y0: Float, val sq: Float) {
+        fun cx(c: Int) = x0 + c * sq + sq / 2f
+        fun cy(r: Int) = y0 + r * sq + sq / 2f
+    }
+
+    data class Read(val board: String, val minScore: Float, val debug: String)
+
+    @Volatile
+    private var templates: Array<FloatArray>? = null
+
+    fun ensureTemplates(ctx: Context) {
+        if (templates != null) return
+        synchronized(this) {
+            if (templates != null) return
+            val dis = DataInputStream(ctx.assets.open("pieces.bin"))
+            val magic = ByteArray(8)
+            dis.readFully(magic)
+            val n = dis.readInt(); dis.readInt(); dis.readInt()
+            val size = n * n * 3
+            val t = Array(24) { FloatArray(size) }
+            val buf = ByteArray(size * 4)
+            for (k in 0 until 24) {
+                dis.readFully(buf)
+                val fl = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                fl.get(t[k])
+            }
+            dis.close()
+            templates = t
+        }
+    }
+
+    /** Find the board rectangle by taking the two most common flat colours on screen. */
+    fun detectRect(bmp: Bitmap): Rect? {
+        val w = bmp.width; val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        val counts = HashMap<Int, Int>(1 shl 14)
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val p = px[y * w + x] and 0xFFFFFF
+                val key = (p shr 3) or ((p shr 13) shl 9) // coarse quantise
+                counts[key] = (counts[key] ?: 0) + 1
+                x += 4
+            }
+            y += 4
+        }
+        val top = counts.entries.sortedByDescending { it.value }.take(2)
+        if (top.size < 2) return null
+        val c1 = top[0].key; val c2 = top[1].key
+        fun match(p: Int): Boolean {
+            val k = (p shr 3) or ((p shr 13) shl 9)
+            return k == c1 || k == c2
+        }
+        var x1 = w; var x2 = -1; var y1 = h; var y2 = -1
+        var cnt = 0
+        y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                if (match(px[y * w + x] and 0xFFFFFF)) {
+                    cnt++
+                    if (x < x1) x1 = x; if (x > x2) x2 = x
+                    if (y < y1) y1 = y; if (y > y2) y2 = y
+                }
+                x += 2
+            }
+            y += 2
+        }
+        if (cnt < (w * h) / 20) return null
+        val bw = x2 - x1 + 1; val bh = y2 - y1 + 1
+        if (bw < w * 0.5f || bh < bw * 0.85f || bh > bw * 1.15f) return null
+        return Rect(x1.toFloat(), y1.toFloat(), bw / 8f)
+    }
+
+    fun read(pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
+        val t = templates ?: return null
+        val sb = StringBuilder(64)
+        var minScore = 1f
+        var emptyCount = 0
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val v = descriptor(pixels, w, h, rect, r, c) ?: return null
+                if (v.norm < OCC_THRESHOLD) {
+                    sb.append('.')
+                    emptyCount++
+                    continue
+                }
+                val par = (r + c) % 2
+                var best = '?'
+                var bs = -1e9f
+                for (pi in 0 until 12) {
+                    val tmpl = t[pi * 2 + par]
+                    var s = 0f
+                    for (i in v.v.indices) s += v.v[i] * tmpl[i]
+                    if (s > bs) { bs = s; best = PIECES[pi] }
+                }
+                sb.append(best)
+                if (bs < minScore) minScore = bs
+            }
+        }
+        return Read(sb.toString(), minScore, "empty=$emptyCount minScore=${"%.2f".format(minScore)}")
+    }
+
+    private class Desc(val v: FloatArray, val norm: Float)
+
+    private fun descriptor(px: IntArray, w: Int, h: Int, rect: Rect, r: Int, c: Int): Desc? {
+        val cx = rect.cx(c)
+        val cy = rect.cy(r)
+        val half = rect.sq * INSET / 2f
+        val x1 = (cx - half).roundToInt()
+        val x2 = (cx + half).roundToInt()
+        val y1 = (cy - half).roundToInt()
+        val y2 = (cy + half).roundToInt()
+        val rw = x2 - x1
+        val rh = y2 - y1
+        if (rw < N || rh < N) return null
+        if (x1 < 0 || y1 < 0 || x2 >= w || y2 >= h) return null
+
+        val vals = IntArray(N * N * 3)
+        var k = 0
+        for (j in 0 until N) {
+            val yy = y1 + ((2 * j + 1) * rh) / (2 * N)
+            for (i in 0 until N) {
+                val xx = x1 + ((2 * i + 1) * rw) / (2 * N)
+                val p = px[yy * w + xx]
+                vals[k++] = (p shr 16) and 0xFF
+                vals[k++] = (p shr 8) and 0xFF
+                vals[k++] = p and 0xFF
+            }
+        }
+        // background = per-channel median of the border ring
+        val ringCount = 4 * N * B
+        val rr = FloatArray(ringCount); val rg = FloatArray(ringCount); val rb = FloatArray(ringCount)
+        var ri = 0
+        for (j in 0 until N) {
+            for (b in 0 until B) {
+                for (side in 0 until 2) {
+                    val jj = if (side == 0) b else N - 1 - b
+                    val o = (jj * N + j) * 3
+                    rr[ri] = vals[o].toFloat(); rg[ri] = vals[o + 1].toFloat(); rb[ri] = vals[o + 2].toFloat()
+                    ri++
+                }
+            }
+        }
+        // (top/bottom rows already covered; left/right columns)
+        val rr2 = FloatArray(ringCount + 2 * N * B); val rg2 = FloatArray(ringCount + 2 * N * B); val rb2 = FloatArray(ringCount + 2 * N * B)
+        System.arraycopy(rr, 0, rr2, 0, ri); System.arraycopy(rg, 0, rg2, 0, ri); System.arraycopy(rb, 0, rb2, 0, ri)
+        var ri2 = ri
+        for (j in 0 until N) {
+            for (b in 0 until B) {
+                for (side in 0 until 2) {
+                    val ii = if (side == 0) b else N - 1 - b
+                    val o = (j * N + ii) * 3
+                    rr2[ri2] = vals[o].toFloat(); rg2[ri2] = vals[o + 1].toFloat(); rb2[ri2] = vals[o + 2].toFloat()
+                    ri2++
+                }
+            }
+        }
+        rr2.sort(0, ri2); rg2.sort(0, ri2); rb2.sort(0, ri2)
+        val bgR = rr2[ri2 / 2]; val bgG = rg2[ri2 / 2]; val bgB = rb2[ri2 / 2]
+
+        val out = FloatArray(N * N * 3)
+        var norm2 = 0.0
+        for (i in 0 until N * N * 3) {
+            val ch = i % 3
+            val bg = when (ch) { 0 -> bgR; 1 -> bgG; else -> bgB }
+            var d = vals[i] - bg
+            if (d > 200f) d = 200f
+            if (d < -200f) d = -200f
+            out[i] = d
+            norm2 += d * d
+        }
+        val norm = Math.sqrt(norm2).toFloat()
+        if (norm > 1e-6f) for (i in out.indices) out[i] /= norm
+        return Desc(out, norm)
+    }
+}

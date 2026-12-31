@@ -35,6 +35,16 @@
         </service>
 
         <service
+            android:name=".AutoPilotService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Unattended chess auto pilot: reads the board from the screen and plays engine moves with accessibility gestures" />
+        </service>
+
+        <service
             android:name=".AutoTapService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="false">
