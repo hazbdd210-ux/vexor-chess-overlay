@@ -1,4 +1,0 @@
---------- beginning of crash
-12-31 20:38:52.785  6645  6645 F linker  : CANNOT LINK EXECUTABLE "/data/app/~~J1FRYuWc-g_oIQfab873XQ==/com.chess-LzQObgzrRrsvIlaoLomLQw==/lib/arm64/libcee_driver.so": library "libcee.so" not found: needed by main executable
-12-31 20:38:52.973  6653  6653 F linker  : CANNOT LINK EXECUTABLE "/data/app/~~J1FRYuWc-g_oIQfab873XQ==/com.chess-LzQObgzrRrsvIlaoLomLQw==/lib/arm64/libcee_driver.so": library "libcee.so" not found: needed by main executable
-12-31 20:38:53.120  6658  6658 F linker  : CANNOT LINK EXECUTABLE "/data/app/~~J1FRYuWc-g_oIQfab873XQ==/com.chess-LzQObgzrRrsvIlaoLomLQw==/lib/arm64/libcee_driver.so": library "libcee.so" not found: needed by main executable

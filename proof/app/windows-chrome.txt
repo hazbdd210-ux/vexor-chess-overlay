@@ -1,3 +1,0 @@
-  Window #4 Window{268c2ca u0 com.vexor.chessoverlay}:
-  Window #5 Window{d38ac7d u0 com.vexor.chessoverlay}:
-  Window #9 Window{a0dfa98 u0 com.vexor.chessoverlay/com.vexor.chessoverlay.MainActivity}:

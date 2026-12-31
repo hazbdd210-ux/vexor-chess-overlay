@@ -1,9 +1,0 @@
-# Files left out of this publish
-
-These files were in the artifacts directory but are larger than the
-45000000 byte per-file limit for a push to the proof branch.
-GitHub rejects a push that contains a file over 100 MB.
-They are still in this run's uploaded artifact (30 days).
-
-downloads/chesscom.bin	201252504 bytes	sha256=1d1ee4042f38eddc12ae1f1153ec6eab84c6cac7feb4754eb9f97e8a84a0ee41
-downloads/chesscom/com.chess.apk	157934724 bytes	sha256=85cd64362dc89eb0fd69e7da0013983edb9ed7768bdf6d8aa183d8a16ef0db55

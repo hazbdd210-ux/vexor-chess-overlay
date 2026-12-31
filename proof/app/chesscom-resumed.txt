@@ -1,2 +1,0 @@
-    mResumedActivity: ActivityRecord{21645b u0 com.chess/.welcome.impl.SignupActivity t13}
-  ResumedActivity: ActivityRecord{21645b u0 com.chess/.welcome.impl.SignupActivity t13}
