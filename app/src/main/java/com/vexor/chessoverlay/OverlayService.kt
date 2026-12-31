@@ -24,6 +24,7 @@ import android.widget.*
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
 import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlin.math.max
 
 class OverlayService : Service() {
@@ -415,9 +416,10 @@ class OverlayService : Service() {
                         val uci = sfRes?.bestMove
                         val move = if (uci != null) ChessEngine.legalMoves(currentState).find { it.uci() == uci } else null
                         if (move != null) {
+                            // UCI score is from side-to-move perspective (same as our engine)
                             val score = when {
-                                sfRes?.mate != null -> if (sfRes.mate > 0) 100000 - sfRes.mate else -100000 - sfRes.mate
-                                sfRes?.scoreCp != null -> if (currentState.whiteToMove) sfRes.scoreCp else -sfRes.scoreCp
+                                sfRes?.mate != null -> if (sfRes.mate > 0) 100000 - sfRes.mate else -100000 - kotlin.math.abs(sfRes.mate)
+                                sfRes?.scoreCp != null -> sfRes.scoreCp
                                 else -> 0
                             }
                             ChessEngine.Result(move, score, emptyList(), 0L, depthReached = sfRes?.depth ?: depth, algo = ChessEngine.Algo.ITERATIVE, elapsedMs = 0L)
