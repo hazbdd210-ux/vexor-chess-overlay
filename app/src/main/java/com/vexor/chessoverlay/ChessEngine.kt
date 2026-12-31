@@ -42,7 +42,8 @@ object ChessEngine {
         MTD_F,
         QUIESCENCE,
         EXPECTIMAX,
-        MCTS
+        MCTS,
+        LC0_MCTS
     }
 
     data class Move(
@@ -498,14 +499,76 @@ object ChessEngine {
 
     fun evaluate(s: State): Int {
         var score = 0
+        var whiteBishops = 0
+        var blackBishops = 0
+        val whitePawns = IntArray(8)
+        val blackPawns = IntArray(8)
         for (i in 0 until 64) {
             val p = s.board[i]
             if (p == '.') continue
             score += PIECE_VAL[p] ?: 0
             score += pst(p, i)
+            when (p) {
+                'B' -> whiteBishops++
+                'b' -> blackBishops++
+                'P' -> whitePawns[col(i)]++
+                'p' -> blackPawns[col(i)]++
+            }
         }
+        if (whiteBishops >= 2) score += 25
+        if (blackBishops >= 2) score -= 25
+        score += pawnStructureScore(whitePawns, true)
+        score -= pawnStructureScore(blackPawns, false)
+        score += kingSafetyScore(s, true) - kingSafetyScore(s, false)
         score += mobilityBonus(s) / 10
         if (s.whiteToMove) score += 10 else score -= 10
+        return score
+    }
+
+    private fun pawnStructureScore(files: IntArray, white: Boolean): Int {
+        var s = 0
+        for (f in 0 until 8) {
+            val c = files[f]
+            if (c > 1) s -= (c - 1) * 15 // doubled
+            if (c > 0) {
+                val hasNeighbor = (f > 0 && files[f - 1] > 0) || (f < 7 && files[f + 1] > 0)
+                if (!hasNeighbor) s -= 12 // isolated
+            }
+        }
+        // passed pawns rough bonus
+        // (actual pass detection is costly here; use central-file presence as small proxy)
+        for (f in 2..5) if (files[f] > 0) s += 4
+        return s
+    }
+
+    private fun kingSafetyScore(s: State, white: Boolean): Int {
+        val king = if (white) 'K' else 'k'
+        var k = -1
+        for (i in 0 until 64) if (s.board[i] == king) { k = i; break }
+        if (k == -1) return -100
+        val r = row(k); val f = col(k)
+        var score = 0
+        // pawn shield
+        val dir = if (white) -1 else 1
+        for (df in -1..1) {
+            val rr = r + dir
+            val ff = f + df
+            if (onBoard(rr, ff)) {
+                val p = s.board[idx(rr, ff)]
+                if (p == (if (white) 'P' else 'p')) score += 10
+            }
+        }
+        // open file near king penalty
+        var pawnNear = 0
+        for (df in -1..1) {
+            val ff = f + df
+            if (ff !in 0..7) continue
+            for (rr in 0..7) {
+                val p = s.board[idx(rr, ff)]
+                if (p == (if (white) 'P' else 'p')) pawnNear++
+            }
+        }
+        if (pawnNear == 0) score -= 18
         return score
     }
 
@@ -561,6 +624,7 @@ object ChessEngine {
             Algo.QUIESCENCE -> alphabetaRoot(s, d, useTT = true, quiescence = true)
             Algo.EXPECTIMAX -> expectimaxRoot(s, d)
             Algo.MCTS -> mctsRoot(s, d, timeMs)
+            Algo.LC0_MCTS -> lc0StyleRoot(s, d, timeMs)
         }
         val elapsed = System.currentTimeMillis() - t0
         return res.copy(nodes = nodes, algo = algo, elapsedMs = elapsed)
@@ -1000,6 +1064,93 @@ object ChessEngine {
         val children: MutableList<MNode> = mutableListOf(),
         val untried: MutableList<Move> = mutableListOf()
     )
+
+    private fun lc0StyleRoot(s: State, depth: Int, timeMs: Long): Result {
+        // "LC0-style" in spirit only (no neural net): MCTS with policy priors from heuristics
+        // and value from static evaluation, plus small tactical rollouts.
+        val moves = legalMoves(s)
+        if (moves.isEmpty()) return terminal(s, emptyList(), depth)
+        val root = MNode(s.copy(), null, null, untried = moves.toMutableList())
+        val end = System.currentTimeMillis() + minOf(timeMs, 3500L)
+        var iter = 0
+        while (System.currentTimeMillis() < end && iter < 6000) {
+            iter++
+            nodes++
+            var node = root
+            // selection (PUCT-ish using prior from move heuristic)
+            while (node.untried.isEmpty() && node.children.isNotEmpty()) {
+                node = node.children.maxByOrNull { puct(it, node) } ?: break
+            }
+            // expansion
+            if (node.untried.isNotEmpty()) {
+                val ordered = node.untried.sortedByDescending { movePrior(node.state, it) }
+                val m = ordered.first()
+                node.untried.remove(m)
+                val ns = apply(node.state, m)
+                val child = MNode(ns, m, node, untried = legalMoves(ns).toMutableList())
+                node.children.add(child)
+                node = child
+            }
+            // evaluation (value head approximation) + tiny rollout
+            val value = lc0Value(node.state)
+            val rollout = simulate(node.state, maxPlies = 8)
+            val reward = (value * 0.75 + rollout * 0.25)
+            // backprop
+            var cur: MNode? = node
+            var r = reward
+            while (cur != null) {
+                cur.visits++
+                cur.wins += r
+                r = 1.0 - r
+                cur = cur.parent
+            }
+        }
+        val bestChild = root.children.maxByOrNull { it.visits + (it.wins / max(1, it.visits)) * 2.0 } ?: root.children.firstOrNull()
+        val bestMove = bestChild?.move ?: moves.first()
+        val score = ((bestChild?.let { it.wins / max(1, it.visits) } ?: 0.5) * 200 - 100).toInt()
+        return Result(bestMove, score, listOf(bestMove), nodes, depthReached = depth)
+    }
+
+    private fun puct(n: MNode, parent: MNode): Double {
+        val q = if (n.visits == 0) 0.0 else n.wins / n.visits
+        val prior = movePrior(parent.state, n.move)
+        val u = 1.6 * prior * kotlin.math.sqrt((parent.visits + 1).toDouble()) / (1 + n.visits)
+        return q + u
+    }
+
+    private fun movePrior(s: State, m: Move?): Double {
+        if (m == null) return 0.01
+        var p = 1.0
+        val moved = s.board[m.from]
+        if (m.capture != null) {
+            val victim = abs(PIECE_VAL[m.capture] ?: 0)
+            val attacker = abs(PIECE_VAL[moved] ?: 1)
+            p += 2.5 + (victim - attacker / 4.0) / 100.0
+        }
+        if (m.promo != null) p += 3.0
+        if (m.isCastle) p += 0.8
+        val toC = isCenter(m.to)
+        val fromC = isCenter(m.from)
+        if (toC && !fromC) p += 0.5
+        // discourage hanging piece to empty square (cheap 1-ply safety)
+        val ns = apply(s, m)
+        if (squareAttacked(ns, m.to, byWhite = !s.whiteToMove) && !squareAttacked(ns, m.to, byWhite = s.whiteToMove)) {
+            p -= 0.8
+        }
+        // check bonus
+        val oppWhite = !s.whiteToMove
+        if (inCheck(ns, oppWhite)) p += 0.7
+        return p.coerceAtLeast(0.05)
+    }
+
+    private fun lc0Value(s: State): Double {
+        val e = evaluate(s)
+        // squash to 0..1 from side-to-move perspective
+        val perspective = if (s.whiteToMove) e else -e
+        val x = perspective / 500.0
+        val winProb = 1.0 / (1.0 + kotlin.math.exp(-x))
+        return winProb.coerceIn(0.0, 1.0)
+    }
 
     private fun mctsRoot(s: State, depth: Int, timeMs: Long): Result {
         val moves = legalMoves(s)

@@ -199,7 +199,7 @@ class OverlayService : Service() {
         val algoNames = listOf(
             "Iterative (PVS+TT+Q)", "PVS (TT)", "Alpha-Beta + TT", "Alpha-Beta", "NegaScout",
             "Negamax", "Minimax", "Quiescence AB", "Aspiration Windows", "MTD(f)",
-            "Expectimax", "MCTS", "Greedy (1-ply)", "Random"
+            "Expectimax", "MCTS", "LC0-style (MCTS+eval)", "Greedy (1-ply)", "Random"
         )
         spAlgo?.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, algoNames)
         spDepth?.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("1","2","3","4","5","6","7","8"))
@@ -373,7 +373,7 @@ class OverlayService : Service() {
         3 -> ChessEngine.Algo.ALPHABETA; 4 -> ChessEngine.Algo.NEGASCOUT; 5 -> ChessEngine.Algo.NEGAMAX
         6 -> ChessEngine.Algo.MINIMAX; 7 -> ChessEngine.Algo.QUIESCENCE; 8 -> ChessEngine.Algo.ASPIRATION
         9 -> ChessEngine.Algo.MTD_F; 10 -> ChessEngine.Algo.EXPECTIMAX; 11 -> ChessEngine.Algo.MCTS
-        12 -> ChessEngine.Algo.GREEDY; else -> ChessEngine.Algo.RANDOM
+        12 -> ChessEngine.Algo.LC0_MCTS; 13 -> ChessEngine.Algo.GREEDY; else -> ChessEngine.Algo.RANDOM
     }
     private fun currentDepth(): Int = (spDepth?.selectedItem?.toString()?.toIntOrNull() ?: 5)
     private fun currentTimeMs(): Long = when (spTime?.selectedItemPosition ?: 2) {
