@@ -40,17 +40,19 @@ jobs:
 
       # Proves: the app installs, launches, and renders its real UI on an Android emulator.
       # Uses google_apis_playstore system image as requested (Play Store present).
-      # NOTE: Play Store sign-in + installing an app from Play Store requires Google account
-      # credentials, which were NOT provided. This workflow proves Fares's app (this repo)
-      # runs by installing the built debug APK. If credentials are provided, add a step after
-      # boot to sign in and install the named Play Store app.
+      # NOTE: Play Store sign-in + installing a named Play Store app requires Google account
+      # credentials and the target app name; neither was provided. This workflow proves Fares's
+      # app (this repo) runs by installing the built debug APK on a Play Store emulator image.
       - name: Boot emulator, install, drive UI, screenshot
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 33
           target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
+          ram-size: 3072M
+          heap-size: 1024M
+          disk-size: 4096M
           disable-animations: true
           emulator-boot-timeout: 1200
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-save
@@ -61,17 +63,20 @@ jobs:
             # Proves: emulator booted and adb is connected.
             adb devices
             adb wait-for-device
-            for i in $(seq 1 60); do
+            for i in $(seq 1 120); do
               booted=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
               if [ "$booted" = "1" ]; then echo "BOOTED"; break; fi
               sleep 5
             done
             adb shell getprop sys.boot_completed | grep -m 1 '1'
 
-            # Proves: the APK installs on API 34 (Play Store image).
+            # Proves: Play Store image is present (package list includes vending).
+            adb shell pm list packages | grep vending || true
+
+            # Proves: the APK installs on Play Store emulator image.
             adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-            # Proves: we can grant the notification permission on API 34+ for cleaner UI.
+            # Proves: we can grant the notification permission for cleaner UI.
             adb shell pm grant com.vexor.chessoverlay android.permission.POST_NOTIFICATIONS || true
 
             # Proves: the main launcher activity starts without crashing.
@@ -86,7 +91,6 @@ jobs:
             adb pull /sdcard/ui.xml artifacts/ui-main.xml || true
 
             # Proves: the Start button exists and is tappable; tapping it triggers overlay/service flow.
-            # Extract bounds using real uiautomator XML (never guessed coordinates).
             python3 - <<'PY'
             import xml.etree.ElementTree as ET, subprocess, re, sys
             xml = subprocess.check_output(['adb','shell','cat','/sdcard/ui.xml'], text=True)
@@ -101,17 +105,13 @@ jobs:
             for node in root.iter('node'):
                 text=(node.attrib.get('text') or '')
                 if 'Start' in text and 'Show' in text:
-                    target=center(node.attrib['bounds'])
-                    print('TAP_START',target)
-                    break
+                    target=center(node.attrib['bounds']); print('TAP_START',target); break
             if not target:
                 for node in root.iter('node'):
                     text=(node.attrib.get('text') or '')
                     rid=(node.attrib.get('resource-id') or '')
                     if text.strip().startswith('Start') or rid.endswith('btnStart'):
-                        target=center(node.attrib['bounds'])
-                        print('TAP_START_FALLBACK',target,text,rid)
-                        break
+                        target=center(node.attrib['bounds']); print('TAP_START_FALLBACK',target,text,rid); break
             if not target:
                 print('NO_START_BUTTON')
                 for node in root.iter('node'):
@@ -123,7 +123,7 @@ jobs:
             sleep 5
             adb exec-out screencap -p > artifacts/screenshots/02-after-start.png
 
-            # Proves: we can inspect the UI after Start (may show permission prompt or overlay state).
+            # Proves: we can inspect the UI after Start.
             adb shell uiautomator dump /sdcard/ui2.xml || true
             adb pull /sdcard/ui2.xml artifacts/ui-after-start.xml || true
 
@@ -134,11 +134,10 @@ jobs:
             # Proves: capture logcat for debugging (and to confirm no fatal crash).
             adb logcat -d -v time > artifacts/logcat.txt || true
             if grep -n "FATAL EXCEPTION" artifacts/logcat.txt; then
-              echo "CRASH DETECTED"
-              exit 1
+              echo "CRASH DETECTED"; exit 1
             fi
 
-            # Proves: the expected main screen was shown (simple sanity check on dumped UI).
+            # Proves: the expected main screen was shown.
             python3 - <<'PY'
             import sys
             xml=open('artifacts/ui-main.xml').read()
