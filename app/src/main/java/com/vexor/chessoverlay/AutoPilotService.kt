@@ -46,6 +46,7 @@ class AutoPilotService : Service() {
     private var idleSince = System.currentTimeMillis()
     private var detectFails = 0
     private var lastForeignPkg: String? = null
+    private var gameOver = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -118,6 +119,36 @@ class AutoPilotService : Service() {
     }
 
     /** Small mainline book: if the game so far matches a prefix, play the next book move. */
+    private val bookLines = ArrayList<List<String>>()
+    private val bookFile by lazy { java.io.File(filesDir, "vexor-book.txt") }
+
+    private fun loadBook() {
+        if (bookLines.isNotEmpty()) return
+        bookLines.addAll(book)
+        try {
+            if (bookFile.exists()) {
+                bookFile.forEachLine { ln ->
+                    val mv = ln.trim().split(" ").filter { it.length in 4..5 }
+                    if (mv.size >= 2) bookLines.add(mv)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** Learning: keep the opening of every game we won and prefer it next time. */
+    private fun learnFromWin() {
+        if (movesSoFar.size < 6) return
+        val line = movesSoFar.take(12).joinToString(" ")
+        try {
+            if (!bookFile.exists()) bookFile.writeText("")
+            if (!bookFile.readLines().any { it.trim() == line }) {
+                bookFile.appendText(line + "\n")
+                bookLines.add(movesSoFar.take(12).toList())
+                logLine("LEARNED opening line: $line")
+            }
+        } catch (_: Exception) {}
+    }
+
     private val book: List<List<String>> = listOf(
         listOf("e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7"),
         listOf("e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4"),
@@ -137,8 +168,9 @@ class AutoPilotService : Service() {
     private val movesSoFar = ArrayList<String>()
 
     private fun bookMove(): String? {
+        loadBook()
         var best: String? = null
-        for (line in book) {
+        for (line in bookLines) {
             if (line.size <= movesSoFar.size) continue
             var ok = true
             for (i in movesSoFar.indices) if (line[i] != movesSoFar[i]) { ok = false; break }
@@ -153,7 +185,8 @@ class AutoPilotService : Service() {
 
     private suspend fun runLoop() {
         BoardReader.ensureTemplates(this)
-        Log.i(TAG, "autopilot start myWhite=$myWhite moveTime=$moveTimeMs")
+        loadBook()
+        logLine("autopilot start myWhite=$myWhite moveTime=$moveTimeMs bookLines=${bookLines.size}")
         var lastBoard = ""
         var stable = 0
         var desync = 0
@@ -213,6 +246,10 @@ class AutoPilotService : Service() {
                 }
                 lastForeignPkg = null
 
+                if (gameOver) {
+                    delay(2000)
+                    continue
+                }
                 val expected = boardStr(state)
                 if (firstRead) {
                     firstRead = false
@@ -265,6 +302,7 @@ class AutoPilotService : Service() {
                             movesSoFar.add(pending)
                             idleSince = System.currentTimeMillis()
                             logLine("MYMOVE $pending #$movesPlayed fen=${ChessEngine.toFen(state)}")
+                            checkGameOver()
                             setNotif("move $movesPlayed: $pending")
                             continue
                         }
@@ -275,6 +313,7 @@ class AutoPilotService : Service() {
                         movesSoFar.add(m.uci())
                         idleSince = System.currentTimeMillis()
                         logLine("OPPMOVE ${m.uci()} fen=${ChessEngine.toFen(state)}")
+                        checkGameOver()
                     } else {
                         desync++
                         Log.w(TAG, "DESYNC read=${rd.board} expected=$expected ${rd.debug}")
@@ -290,6 +329,28 @@ class AutoPilotService : Service() {
                 delay(1000)
             }
         }
+    }
+
+    /** Records the result in a small file the next run can read, and stops playing. */
+    private fun checkGameOver() {
+        val mate = ChessEngine.isMate(state)
+        val stale = ChessEngine.isStalemate(state)
+        if (!mate && !stale) return
+        val iAmWhite = myWhite
+        val result = when {
+            mate && state.whiteToMove == iAmWhite -> "LOSS"
+            mate -> "WIN"
+            else -> "DRAW"
+        }
+        val line = "RESULT $result moves=$movesPlayed fen=${ChessEngine.toFen(state)} at=${System.currentTimeMillis()}"
+        logLine(line)
+        try {
+            val f = java.io.File(filesDir, "vexor-results.txt")
+            f.appendText("$line\n")
+        } catch (_: Exception) {}
+        if (result == "WIN") learnFromWin()
+        setNotif("game over: $result after $movesPlayed moves")
+        gameOver = true
     }
 
     private fun findMoveTo(expected: String, read: String): ChessEngine.Move? {
