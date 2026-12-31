@@ -45,6 +45,7 @@ class AutoPilotService : Service() {
     private var movesPlayed = 0
     private var idleSince = System.currentTimeMillis()
     private var detectFails = 0
+    private var lastForeignPkg: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,6 +95,11 @@ class AutoPilotService : Service() {
     }
 
     private fun boardStr(s: ChessEngine.State): String = String(s.board)
+
+    /** Package of the window in front. We only ever tap inside the chess app. */
+    private fun foregroundPkg(acc: AutoTapService): String? = try {
+        acc.windows.firstOrNull { it.isActive }?.root?.packageName?.toString()
+    } catch (_: Exception) { null }
 
     private fun logLine(line: String) {
         Log.i(TAG, line)
@@ -195,6 +201,17 @@ class AutoPilotService : Service() {
                     continue
                 }
                 stable++
+
+                val fg = foregroundPkg(acc)
+                if (fg != null && fg != "com.chess") {
+                    if (fg != lastForeignPkg) {
+                        logLine("FOREIGN_APP $fg - not tapping, waiting for chess.com")
+                        lastForeignPkg = fg
+                    }
+                    delay(1500)
+                    continue
+                }
+                lastForeignPkg = null
 
                 val expected = boardStr(state)
                 if (firstRead) {
