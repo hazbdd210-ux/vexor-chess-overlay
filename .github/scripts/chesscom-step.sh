@@ -11,11 +11,14 @@
 CHESS_PKG="${CHESS_PKG:-com.chess}"
 CHESS_URL="${CHESS_URL:-https://d.cdnpure.com/b/APK/com.chess?version=latest}"
 CHESS_URL_FALLBACK="${CHESS_URL_FALLBACK:-https://d.cdnpure.com/b/XAPK/com.chess?version=latest}"
+# The XAPK is ~200MB. Keep it outside the artifacts directory so a run's evidence stays a
+# few MB and the proof branch push never has to carry it. Only listings go to artifacts.
+CHESS_DL_DIR="${CHESS_DL_DIR:-/tmp/chesscom-download}"
 CHESS_UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
 
 download_chesscom() {
   step "download chess.com from a public mirror"
-  local dl="$ARTIFACTS_DIR/downloads"
+  local dl="$CHESS_DL_DIR"
   mkdir -p "$dl"
   local got=0 url
   for url in "$CHESS_URL" "$CHESS_URL_FALLBACK"; do
@@ -23,7 +26,7 @@ download_chesscom() {
     if curl -sS -m 600 -A "$CHESS_UA" -e "https://apkpure.com/" -L -o "$dl/chesscom.bin" "$url"; then
       if [ "$(head -c 2 "$dl/chesscom.bin" 2>/dev/null)" = "PK" ]; then
         got=1
-        echo "$url" > "$dl/chesscom-source.txt"
+        echo "$url" > "$ARTIFACTS_DIR/chesscom-source.txt"
         break
       fi
       log "not a zip: $(head -c 120 "$dl/chesscom.bin" | tr -d '\0' | tr '\n' ' ')"
@@ -34,8 +37,8 @@ download_chesscom() {
     log "chess.com download failed; continuing, this step is optional"
     return 1
   fi
-  say "- chess.com package downloaded from: \`$(cat "$dl/chesscom-source.txt")\`"
-  say "- downloaded size: $(stat -c%s "$dl/chesscom.bin") bytes"
+  say "- chess.com package downloaded from: \`$(cat "$ARTIFACTS_DIR/chesscom-source.txt")\`"
+  say "- downloaded size: $(stat -c%s "$dl/chesscom.bin") bytes (kept outside artifacts on purpose)"
   unzip -l "$dl/chesscom.bin" > "$ARTIFACTS_DIR/chesscom-archive.txt" 2>&1 || true
   say "- archive contents:"
   say '```'
@@ -44,7 +47,7 @@ download_chesscom() {
 }
 
 install_chesscom() {
-  local dl="$ARTIFACTS_DIR/downloads"
+  local dl="$CHESS_DL_DIR"
   local dir="$dl/chesscom"
   rm -rf "$dir"; mkdir -p "$dir"
   unzip -o -q "$dl/chesscom.bin" -d "$dir" || { say "- chess.com APK: unpack failed (optional extra)"; return 1; }
@@ -165,36 +168,52 @@ chrome_chess_with_overlay() {
   $ADB shell am start -a android.intent.action.VIEW -d "$url" -p "$chrome" \
     > "$ARTIFACTS_DIR/chrome-open.txt" 2>&1 || true
 
-  local waited=0 handled_first_run=0
-  while [ "$waited" -lt 120 ]; do
+  # Chrome's first run is a real gate: until "Accept & continue" is pressed the page
+  # never loads. Match it through the parsed dump (tap_text.py), not a raw grep, because
+  # the button text arrives as "Accept &amp; continue" in the XML.
+  local waited=0 found=0
+  while [ "$waited" -lt 210 ]; do
     sleep 10; waited=$((waited + 10))
     $ADB shell uiautomator dump /sdcard/ui-chrome.xml > /dev/null 2>&1 || true
     $ADB pull /sdcard/ui-chrome.xml "$ARTIFACTS_DIR/ui-chrome.xml" > /dev/null 2>&1 || true
-    if [ "$handled_first_run" = 0 ] && grep -qi "accept & continue\|Accept and continue" "$ARTIFACTS_DIR/ui-chrome.xml" 2>/dev/null; then
-      python3 "$HERE/tap_text.py" "$ARTIFACTS_DIR/ui-chrome.xml" "accept" || true
-      handled_first_run=1
-      log "dismissed Chrome's first-run screen"
+    if [ ! -s "$ARTIFACTS_DIR/ui-chrome.xml" ]; then
+      log "no UI dump yet (${waited}s)"
       continue
     fi
-    if grep -qi "chess" "$ARTIFACTS_DIR/ui-chrome.xml" 2>/dev/null; then
+    if python3 "$HERE/tap_text.py" "$ARTIFACTS_DIR/ui-chrome.xml" "accept" > /dev/null 2>&1; then
+      log "dismissed Chrome's first-run screen at ${waited}s"
+      sleep 8
+      continue
+    fi
+    if grep -qi "chess\.com" "$ARTIFACTS_DIR/ui-chrome.xml" 2>/dev/null; then
       log "chess.com content is on screen after ${waited}s"
+      found=1
       break
     fi
     log "waiting for chess.com to render (${waited}s)"
   done
+
+  if [ "$found" != 1 ]; then
+    $ADB exec-out screencap -p > "$ARTIFACTS_DIR/screenshots/06-chrome-not-chesscom.png" || true
+    say "- screenshot: \`screenshots/06-chrome-not-chesscom.png\` (Chrome never showed chess.com)"
+    say "- last Chrome UI dump: \`ui-chrome.xml\`"
+    die "Chrome never showed chess.com within 210s; the screenshot is saved as 06-chrome-not-chesscom.png rather than claimed as proof"
+  fi
+
   sleep 5
   $ADB exec-out screencap -p > "$ARTIFACTS_DIR/screenshots/06-overlay-over-chess-in-chrome.png"
   [ -s "$ARTIFACTS_DIR/screenshots/06-overlay-over-chess-in-chrome.png" ] \
     || die "the overlay-over-chess.com-in-Chrome screenshot came out empty"
+  $ADB shell uiautomator dump /sdcard/ui-chrome-final.xml > /dev/null 2>&1 || true
+  $ADB pull /sdcard/ui-chrome-final.xml "$ARTIFACTS_DIR/ui-chrome-final.xml" > /dev/null 2>&1 || true
   $ADB shell dumpsys activity activities 2>/dev/null | grep -m2 -E 'mResumedActivity|ResumedActivity' \
     | tee "$ARTIFACTS_DIR/chrome-resumed.txt" || true
   $ADB shell dumpsys window 2>/dev/null | grep -E "Window\{.*$APP_ID" > "$ARTIFACTS_DIR/windows-chrome.txt" || true
   local appwin
   appwin="$(grep -c "$APP_ID" "$ARTIFACTS_DIR/windows-chrome.txt" 2>/dev/null || echo 0)"
   say "- screenshot: \`screenshots/06-overlay-over-chess-in-chrome.png\`"
+  say "- chess.com text present in the final Chrome dump: $(grep -ci 'chess\.com' "$ARTIFACTS_DIR/ui-chrome-final.xml" 2>/dev/null || echo 0) line(s)"
   say "- resumed activity: \`$(head -1 "$ARTIFACTS_DIR/chrome-resumed.txt" 2>/dev/null | sed 's/^ *//')\`"
   say "- overlay windows from \`$APP_ID\` over Chrome: $appwin"
   [ "$appwin" -ge 1 ] || die "no overlay window from $APP_ID was on screen over Chrome (see artifacts/windows-chrome.txt)"
-  grep -qi "chess" "$ARTIFACTS_DIR/ui-chrome.xml" 2>/dev/null \
-    || say "- note: the chess.com page text was not found in the final UI dump; the screenshot is the evidence to check"
 }
