@@ -14,14 +14,4 @@
   text='' id='android:id/navigationBarBackground' bounds=[0,0][0,0]
 UI_TEXT_OK: ['Vexor Chess', 'Start'] present
 TAP_START label='Start (Show 3 Buttons)' centre=(540,1470)
-Traceback (most recent call last):
-  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 102, in <module>
-    sys.exit(main())
-             ~~~~^^
-  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 96, in main
-    adb("shell", "input", "tap", str(x), str(y), check=True)
-    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/runner/work/vexor-chess-overlay/vexor-chess-overlay/.github/scripts/tap_start.py", line 23, in adb
-    return subprocess.run(["adb", "-s", ADB_SERIAL, *args], check=True, **kwargs)
-           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-TypeError: subprocess.run() got multiple values for keyword argument 'check'
+TAP_SENT

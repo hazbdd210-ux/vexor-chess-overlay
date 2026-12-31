@@ -1,7 +1,7 @@
 # Emulator proof run
 
-- run: `53029807764` attempt `1`
-- commit: `ee9f1ca5f58d487d92c87253d6c19eec35d15f6f`
+- run: `53030619311` attempt `1`
+- commit: `9f41503816be697f633ca5f91048f59357fefae3`
 - runner image: `ubuntu26` (`Linux`)
 - system image: `system-images;android-30;google_apis;x86_64`
 - app: `com.vexor.chessoverlay` activity `com.vexor.chessoverlay/.MainActivity`
@@ -16,7 +16,13 @@
 - Android release/sdk: 11/30/
 - `adb install -r`: Success
 - `adb shell am start -W -n com.vexor.chessoverlay/.MainActivity`: Status: ok
-- resumed activity: `mResumedActivity: ActivityRecord{aad69ce u0 com.vexor.chessoverlay/.MainActivity t9}`
-- screenshot: `screenshots/01-main.png` (227033 bytes)
+- resumed activity: `mResumedActivity: ActivityRecord{5b1ad87 u0 com.vexor.chessoverlay/.MainActivity t9}`
+- screenshot: `screenshots/01-main.png` (226074 bytes)
+- Start tapped at the centre of its real uiautomator bounds: `TAP_START label='Start (Show 3 Buttons)' centre=(540,1470)`
+- screenshot: `screenshots/02-after-start.png` (196167 bytes)
+- app process pid: `3536`
+- app windows present: `3` entries in dumpsys window
+- logs: `logcat.txt` (30049 lines), `logcat-crash.txt`
+- crash check: no fatal exception from `com.vexor.chessoverlay`
 
-**FAILED:** the main screen did not match what the app is supposed to show, or the Start button was not found (exit 1, see artifacts/ui-main-parse.txt)
+Result: emulator booted, APK installed, `com.vexor.chessoverlay/.MainActivity` launched, Start tapped by real bounds, both screenshots captured, no app crash.

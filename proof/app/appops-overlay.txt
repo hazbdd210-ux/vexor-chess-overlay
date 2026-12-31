@@ -1,16 +1,1 @@
-
-Exception occurred while executing 'grant':
-java.lang.IllegalArgumentException: Unknown permission: android.permission.POST_NOTIFICATIONS
-	at com.android.server.pm.permission.PermissionManagerService.grantRuntimePermissionInternal(PermissionManagerService.java:1451)
-	at com.android.server.pm.permission.PermissionManagerService.grantRuntimePermission(PermissionManagerService.java:1410)
-	at com.android.server.pm.PackageManagerShellCommand.runGrantRevokePermission(PackageManagerShellCommand.java:2287)
-	at com.android.server.pm.PackageManagerShellCommand.onCommand(PackageManagerShellCommand.java:249)
-	at android.os.BasicShellCommandHandler.exec(BasicShellCommandHandler.java:98)
-	at android.os.ShellCommand.exec(ShellCommand.java:44)
-	at com.android.server.pm.PackageManagerService.onShellCommand(PackageManagerService.java:21646)
-	at android.os.Binder.shellCommand(Binder.java:929)
-	at android.os.Binder.onTransact(Binder.java:813)
-	at android.content.pm.IPackageManager$Stub.onTransact(IPackageManager.java:4603)
-	at com.android.server.pm.PackageManagerService.onTransact(PackageManagerService.java:4305)
-	at android.os.Binder.execTransactInternal(Binder.java:1159)
-	at android.os.Binder.execTransact(Binder.java:1123)
+POST_NOTIFICATIONS does not exist below API 33 (sdk=30); not granted

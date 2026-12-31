@@ -1,0 +1,1 @@
+NO_APP_CRASH: no fatal exception from com.vexor.chessoverlay in artifacts/logcat.txt, artifacts/logcat-crash.txt
