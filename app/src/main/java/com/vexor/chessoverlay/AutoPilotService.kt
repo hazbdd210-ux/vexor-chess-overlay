@@ -392,8 +392,21 @@ class AutoPilotService : Service() {
                         if (rect != r) logLine("board rect=$r")
                         rect = r
                     } else if (rect == null) {
+                        val w0 = bmp.width
+                        val h0 = bmp.height
+                        val px0 = IntArray(w0 * h0)
+                        bmp.getPixels(px0, 0, w0, 0, 0, w0, h0)
                         bmp.recycle()
                         if (handleResultDialog(acc)) { delay(2500); continue }
+                        // a textured skin: let the start position find the board and teach the pieces
+                        val scan = BoardReader.calibrateScan(px0, w0, h0)
+                        if (scan != null) {
+                            rect = scan.first
+                            BoardReader.setLearned(scan.second)
+                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (templates learned)")
+                            delay(300)
+                            continue
+                        }
                         Log.w(TAG, "no board on screen yet")
                         delay(700)
                         continue
