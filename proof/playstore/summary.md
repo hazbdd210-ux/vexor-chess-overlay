@@ -1,7 +1,7 @@
 # Play Store emulator job
 
-- run: `53082226085` attempt `1`
-- commit: `3f24d03c9ac3de582a4c8157c76ea506fb1b9445`
+- run: `53082529361` attempt `1`
+- commit: `b0c60bbda0e1eb8d81f322a51a46bc46ba2ea94e`
 - system image: `system-images;android-30;google_apis_playstore;x86_64` (Play Store image)
 - KVM: usable by the emulator (`emulator -accel-check`)
 - Emulator booted with `-gpu swiftshader_indirect`
