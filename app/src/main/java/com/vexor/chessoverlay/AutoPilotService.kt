@@ -110,6 +110,28 @@ class AutoPilotService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NID, notif("VEXOR auto pilot running"))
         // the side is derived from the board at anchor time; the extra is only a debug override
+        // a debug hook: read image files with the model and log the placement, no pilot loop
+        val selftest = intent?.getStringExtra("selftest")
+        if (selftest != null) {
+            Thread {
+                try {
+                    val target = java.io.File(selftest)
+                    val files = if (target.isDirectory)
+                        (target.listFiles { f -> f.name.lowercase().endsWith(".png") } ?: emptyArray())
+                            .sortedBy { it.name }
+                    else listOf(target)
+                    for (f in files) {
+                        val bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath)
+                        if (bmp == null) { logLine("SELFTEST " + f.name + " could not decode"); continue }
+                        val sc = OnnxBoardReader.scan(bmp)
+                        if (sc == null) logLine("SELFTEST " + f.name + " null (reader not ready: " + OnnxBoardReader.error() + ")")
+                        else logLine("SELFTEST " + f.name + " in_view=" + sc.inView + " white_bottom=" + sc.whiteAtBottom + " turns=" + sc.quarterTurns + " minconf=" + sc.minConfidence + " board=" + sc.board)
+                    }
+                    logLine("SELFTEST done")
+                } catch (t: Throwable) { logLine("SELFTEST failed: " + t.message) }
+            }.start()
+            return START_STICKY
+        }
         val side = intent?.getStringExtra("side")
         if (side != null) { myWhite = side != "black"; viewFlipped = !myWhite }
         val mt = intent?.getIntExtra("movetime", 0) ?: 0
