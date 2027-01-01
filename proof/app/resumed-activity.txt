@@ -1,2 +1,2 @@
-    mResumedActivity: ActivityRecord{fd17c7d u0 com.vexor.chessoverlay/.MainActivity t9}
-  ResumedActivity: ActivityRecord{fd17c7d u0 com.vexor.chessoverlay/.MainActivity t9}
+    mResumedActivity: ActivityRecord{2806b1c u0 com.vexor.chessoverlay/.MainActivity t9}
+  ResumedActivity: ActivityRecord{2806b1c u0 com.vexor.chessoverlay/.MainActivity t9}
