@@ -421,6 +421,21 @@ class AutoPilotService : Service() {
                         bmp.getPixels(px0, 0, w0, 0, 0, w0, h0)
                         bmp.recycle()
                         if (handleResultDialog(acc)) { delay(2500); continue }
+                        // a textured skin defeats the colour finder; the learned set can still place the board
+                        val known = BoardReader.currentLearned()
+                        if (known != null) {
+                            val found = BoardReader.findRectByTemplates(px0, w0, h0, known)
+                            if (found != null) {
+                                val probe = BoardReader.read(px0, w0, h0, found)
+                                if (probe != null) {
+                                    rect = found
+                                    logLine("board rect found by search: " + found + " read=" + probe.board)
+                                    delay(200)
+                                    continue
+                                }
+                                logLine("searched rect at " + found + " but the read was rejected")
+                            }
+                        }
                         // a textured skin: let the start position find the board and teach the pieces
                         val scan = BoardReader.calibrateScan(px0, w0, h0)
                         if (scan != null) {

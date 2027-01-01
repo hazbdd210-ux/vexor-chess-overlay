@@ -177,6 +177,47 @@ object BoardReader {
         return null
     }
 
+    /**
+     * A textured skin defeats the colour finder. The board is full width, so only its top edge is
+     * unknown: slide a candidate rectangle down the screen and keep the one the learned templates
+     * recognise on the home ranks. Nothing is accepted here; the caller still has to read it back.
+     */
+    fun findRectByTemplates(px: IntArray, w: Int, h: Int, t: Array<FloatArray>): Rect? {
+        val sq = w / 8f
+        val from = (h * 0.15f).toInt()
+        val to = (h * 0.55f).toInt()
+        val rows = intArrayOf(0, 1, 6, 7)
+        var bestY = -1f
+        var bestScore = 0
+        var y = from
+        while (y <= to) {
+            val r = Rect(0f, y.toFloat(), sq)
+            var score = 0
+            for (rr in rows) {
+                var cc = 0
+                while (cc < 8) {
+                    val v = descriptor(px, w, h, r, rr, cc)
+                    if (v != null && v.norm >= occThreshold) {
+                        val par = (rr + cc) % 2
+                        var bs = -1e9f
+                        for (pi in 0 until 12) {
+                            val tm = t[pi * 2 + par]
+                            var sc = 0f
+                            for (i in v.v.indices) sc += v.v[i] * tm[i]
+                            if (sc > bs) bs = sc
+                        }
+                        if (bs > 0.72f) score++
+                    }
+                    cc += 2
+                }
+            }
+            if (score > bestScore) { bestScore = score; bestY = y.toFloat() }
+            y += 6
+        }
+        if (bestScore < 8) return null
+        return Rect(0f, bestY, sq)
+    }
+
     fun read(pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
         val t = learned ?: templates ?: return null
         val sb = StringBuilder(64)
