@@ -47,6 +47,8 @@ class AutoPilotService : Service() {
     private var detectFails = 0
     private var lastForeignPkg: String? = null
     private var lastCapTs = 0L
+    private var nullSince = 0L
+    private var nullCount = 0
     private var promoPending = false
     private var promoTries = 0
     private var promoX = 0f
@@ -235,18 +237,36 @@ class AutoPilotService : Service() {
                     if (promoPending && promoTries < 6) {
                         // the promotion picker is covering the board: try each candidate slot
                         val r3 = rect ?: BoardReader.Rect(0f, 715f, 135f)
-                        val offs = floatArrayOf(-0.5f, -1.0f, -1.5f, 0.6f, 1.0f, 1.5f)
-                        val o = offs[promoTries]
+                        val cand = when (promoTries) {
+                            0 -> floatArrayOf(promoX, promoY - r3.sq * 0.6f)
+                            1 -> floatArrayOf(promoX, promoY - r3.sq * 1.2f)
+                            2 -> floatArrayOf(r3.x0 + r3.sq * 4f, r3.y0 + r3.sq * 7.5f)
+                            3 -> floatArrayOf(r3.x0 + r3.sq * 3f, r3.y0 + r3.sq * 7.5f)
+                            4 -> floatArrayOf(r3.x0 + r3.sq * 5f, r3.y0 + r3.sq * 7.5f)
+                            else -> floatArrayOf(promoX, promoY + r3.sq * 0.6f)
+                        }
                         promoTries++
-                        logLine("promo picker: tap candidate $promoTries offset=$o")
-                        acc.tap(promoX, promoY + r3.sq * o, 60L) { ok -> Log.i(TAG, "promo cand ok=$ok") }
+                        logLine("promo picker: tap candidate $promoTries at " + cand[0].toInt() + "," + cand[1].toInt())
+                        acc.tap(cand[0], cand[1], 60L) { ok -> Log.i(TAG, "promo cand ok=$ok") }
                         delay(900)
                         continue
                     }
-                    Log.w(TAG, "read returned null")
+                    if (nullSince == 0L) nullSince = System.currentTimeMillis()
+                    nullCount++
+                    if (nullCount % 25 == 0) {
+                        rect = null
+                        logLine("re-detecting board rect after $nullCount unreadable reads")
+                    }
+                    val stuck = System.currentTimeMillis() - nullSince
+                    if (stuck > 20000 && pendingMove == null) {
+                        writeResult("UNKNOWN", "board unreadable for 20s")
+                        gameOver = true
+                    }
+                    Log.w(TAG, "read returned null ($nullCount)")
                     delay(600)
                     continue
                 }
+                nullSince = 0L; nullCount = 0
                 if (promoPending) { promoPending = false; promoTries = 0; logLine("promo picker closed") }
                 if (rd.board != lastBoard) {
                     lastBoard = rd.board
@@ -315,11 +335,8 @@ class AutoPilotService : Service() {
                             moveFailures++
                             pendingMove = null
                             Log.w(TAG, "move $pending did not appear on the board (failures=$moveFailures)")
-                            if (moveFailures >= 3) {
-                                state.whiteToMove = !state.whiteToMove
-                                moveFailures = 0
-                                Log.w(TAG, "flipping turn assumption, now ${if (state.whiteToMove) "white" else "black"} to move")
-                            }
+                            // never flip the turn on a failure counter; just try the same move again
+                            moveFailures = 0
                         }
                         delay(350)
                         continue
@@ -383,8 +400,8 @@ class AutoPilotService : Service() {
                         delay(900)
                     }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "loop error: ${e.stackTraceToString().take(1200)}")
+            } catch (e: Throwable) {
+                logLine("loop error: " + e.toString() + " | " + e.stackTraceToString().take(600))
                 delay(1500)
             }
         }
