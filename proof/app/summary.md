@@ -1,7 +1,7 @@
 # Emulator proof run
 
-- run: `53137039394` attempt `1`
-- commit: `c775ca0d86d04e473762c8777b79b2c4aa46e4df`
+- run: `53136709205` attempt `1`
+- commit: `bac9674b77e780418f4270d0f8f1c6f94e0e9cd5`
 - runner image: `ubuntu26` (`Linux`)
 - system image: `system-images;android-30;google_apis;x86_64`
 - app: `com.vexor.chessoverlay` activity `com.vexor.chessoverlay/.MainActivity`
@@ -16,9 +16,11 @@
 - Android release/sdk: 11/30/
 - `adb install -r`: Success
 - `adb shell am start -W -n com.vexor.chessoverlay/.MainActivity`: Status: ok
-- resumed activity: `mResumedActivity: ActivityRecord{857f8c7 u0 com.vexor.chessoverlay/.MainActivity t9}`
-- screenshot: `screenshots/01-main.png` (227924 bytes)
+- resumed activity: `mResumedActivity: ActivityRecord{1ba36e6 u0 com.vexor.chessoverlay/.MainActivity t9}`
+- screenshot: `screenshots/01-main.png` (228011 bytes)
 - Start tapped at the centre of its real uiautomator bounds: `TAP_START label='Start (Show 3 Buttons)' centre=(540,1470)`
-- screenshot: `screenshots/02-after-start.png` (196024 bytes)
+- screenshot: `screenshots/02-after-start.png` (195835 bytes)
+- screenshot: `screenshots/06-chrome-not-chesscom.png` (Chrome never showed chess.com)
+- last Chrome UI dump: `ui-chrome.xml`
 
-**FAILED:** Chrome is not installed on this image, so chess.com cannot be opened in the browser
+**FAILED:** Chrome never showed chess.com within 210s; the screenshot is saved as 06-chrome-not-chesscom.png rather than claimed as proof

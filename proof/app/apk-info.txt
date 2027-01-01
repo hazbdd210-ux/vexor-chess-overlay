@@ -1,1 +1,1 @@
--rw-r--r-- 1 runner runner 88821556 Jan  1 12:17 app/build/outputs/apk/debug/app-debug.apk
+-rw-r--r-- 1 runner runner 88821048 Jan  1 12:14 app/build/outputs/apk/debug/app-debug.apk
