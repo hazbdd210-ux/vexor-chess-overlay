@@ -75,6 +75,7 @@ class AutoPilotService : Service() {
     private var screenWhiteAtBottom = true
     private var minAgreement = 1f
     private var badBoards = 0
+    private var lastShotSave = 0L
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     /**
@@ -140,6 +141,7 @@ class AutoPilotService : Service() {
         loadLearnedFromDisk()
         onnxReady = OnnxBoardReader.load(this)
         logLine(if (onnxReady) "board reader: onnx models loaded" else "board reader: onnx failed (" + OnnxBoardReader.error() + "), falling back to templates")
+        logLine("capture path: AccessibilityService.takeScreenshot")
         createChannel()
         addKeepScreenOn()
     }
@@ -520,6 +522,17 @@ class AutoPilotService : Service() {
                         }
                     } else {
                         Log.w(TAG, "onnx: no board in view (" + (sc?.inView ?: -1f) + ")")
+                        // keep the pilot's own view of the screen: the adb screenshot reads fine, so
+                        // if the pilot sees something else we need to see what it is
+                        if (System.currentTimeMillis() - lastShotSave > 3000) {
+                            lastShotSave = System.currentTimeMillis()
+                            try {
+                                java.io.FileOutputStream(java.io.File(filesDir, "pilot-shot.png")).use { out ->
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                }
+                                logLine("saved the pilot's own capture (" + bmp.width + "x" + bmp.height + ") to files/pilot-shot.png")
+                            } catch (t: Throwable) { logLine("could not save the capture: " + t.message) }
+                        }
                     }
                 }
 
