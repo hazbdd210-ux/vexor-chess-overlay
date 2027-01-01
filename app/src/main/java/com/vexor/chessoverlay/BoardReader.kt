@@ -41,7 +41,14 @@ object BoardReader {
             val dis = DataInputStream(ctx.assets.open("pieces.bin"))
             val magic = ByteArray(8)
             dis.readFully(magic)
-            val n = dis.readInt(); dis.readInt(); dis.readInt()
+            // header ints are little-endian (written by the template generator)
+            fun readLE(): Int {
+                val b = ByteArray(4)
+                dis.readFully(b)
+                return ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int
+            }
+            val n = readLE(); readLE(); readLE()
+            if (n != N) throw IllegalStateException("pieces.bin: bad patch size $n")
             val size = n * n * 3
             val t = Array(24) { FloatArray(size) }
             val buf = ByteArray(size * 4)
@@ -125,7 +132,7 @@ object BoardReader {
                 if (bs < minScore) minScore = bs
             }
         }
-        return Read(sb.toString(), minScore, "empty=$emptyCount minScore=${"%.2f".format(minScore)}")
+        return Read(sb.toString(), minScore, "empty=" + emptyCount + " minScore=" + (minScore * 100).toInt() / 100.0f)
     }
 
     private class Desc(val v: FloatArray, val norm: Float)

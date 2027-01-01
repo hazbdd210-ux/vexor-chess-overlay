@@ -139,6 +139,12 @@ class StockfishEngine(private val context: Context) {
     }
 
     private fun ensureBinary(): File? {
+        // Android 10+ refuses to execute anything in the app's data dir. A binary shipped as a
+        // native library is extracted into nativeLibraryDir on install and IS executable.
+        try {
+            val lib = File(context.applicationInfo.nativeLibraryDir, "libstockfish.so")
+            if (lib.exists() && lib.canExecute() && lib.length() > 1000000) return lib
+        } catch (_: Exception) {}
         val preferred = File(context.filesDir, "stockfish_engine")
         if (preferred.exists() && preferred.canExecute() && preferred.length() > 1000000) return preferred
 

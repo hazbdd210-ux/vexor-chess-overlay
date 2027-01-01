@@ -46,6 +46,7 @@ class AutoPilotService : Service() {
     private var idleSince = System.currentTimeMillis()
     private var detectFails = 0
     private var lastForeignPkg: String? = null
+    private var lastCapTs = 0L
     private var gameOver = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -198,6 +199,10 @@ class AutoPilotService : Service() {
                     delay(2000)
                     continue
                 }
+                // Android allows one accessibility screenshot per ~333ms; stay above it
+                val sinceCap = System.currentTimeMillis() - lastCapTs
+                if (sinceCap < 360) delay(360 - sinceCap)
+                lastCapTs = System.currentTimeMillis()
                 val cap = ScreenCapture.capture(acc)
                 val bmp = cap.bitmap
                 if (bmp == null) {
@@ -247,7 +252,34 @@ class AutoPilotService : Service() {
                 lastForeignPkg = null
 
                 if (gameOver) {
-                    delay(2000)
+                    // try to start the next game by itself: Rematch, then New Bot
+                    val r2 = rect ?: BoardReader.Rect(0f, 715f, 135f)
+                    val y = r2.y0 + r2.sq * 8f + r2.sq * 2.2f
+                    logLine("game over, tapping Rematch to start another game")
+                    acc.tap(r2.x0 + r2.sq * 5.7f, y, 60L) { ok -> Log.i(TAG, "rematch tap ok=$ok") }
+                    delay(4000)
+                    val cap2 = ScreenCapture.capture(acc)
+                    val b2 = cap2.bitmap
+                    if (b2 != null) {
+                        val w2 = b2.width; val h2 = b2.height
+                        val p2 = IntArray(w2 * h2)
+                        b2.getPixels(p2, 0, w2, 0, 0, w2, h2)
+                        b2.recycle()
+                        val rd2 = BoardReader.read(p2, w2, h2, r2)
+                        if (rd2 != null && rd2.board.startsWith("rnbqkbnr")) {
+                            state = ChessEngine.startPos()
+                            gameOver = false
+                            movesPlayed = 0
+                            movesSoFar.clear()
+                            pendingMove = null
+                            lastBoard = rd2.board
+                            logLine("NEW GAME started, state reset")
+                            delay(1200)
+                            continue
+                        }
+                    }
+                    logLine("rematch did not start a new game")
+                    delay(5000)
                     continue
                 }
                 val expected = boardStr(state)
@@ -325,8 +357,8 @@ class AutoPilotService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "loop error: ${e.message}")
-                delay(1000)
+                Log.e(TAG, "loop error: ${e.stackTraceToString().take(1200)}")
+                delay(1500)
             }
         }
     }
