@@ -44,6 +44,8 @@ object BoardReader {
     private var learned: Array<FloatArray>? = null
 
     fun setLearned(t: Array<FloatArray>?) { learned = t }
+    fun occThreshold(): Float = occThreshold
+    fun setOccThreshold(v: Float) { if (v > 1f) occThreshold = v }
 
     /** Serialise a learned set so it survives a restart: magic, header, then 24 float32 patches. */
     fun encode(t: Array<FloatArray>): ByteArray {

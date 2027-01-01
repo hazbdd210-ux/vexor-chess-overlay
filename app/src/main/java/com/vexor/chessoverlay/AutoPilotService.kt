@@ -332,7 +332,10 @@ class AutoPilotService : Service() {
 
     /** A calibrated set is kept on disk so the next game on the same skin needs no start position. */
     private fun saveLearnedToDisk(t: Array<FloatArray>) {
-        try { learnedFile().writeBytes(BoardReader.encode(t)) } catch (e: Exception) { logLine("could not save the learned set: " + e.message) }
+        try {
+            learnedFile().writeBytes(BoardReader.encode(t))
+            prefs().edit().putFloat("occThreshold", BoardReader.occThreshold()).apply()
+        } catch (e: Exception) { logLine("could not save the learned set: " + e.message) }
     }
 
     private fun loadLearnedFromDisk() {
@@ -341,6 +344,8 @@ class AutoPilotService : Service() {
             if (!f.exists()) return
             val t = BoardReader.decode(f.readBytes()) ?: return
             BoardReader.setLearned(t)
+            val thr = prefs().getFloat("occThreshold", 0f)
+            if (thr > 1f) BoardReader.setOccThreshold(thr)
             logLine("loaded the learned template set from disk (" + f.length() + " bytes)")
         } catch (_: Exception) {}
     }
