@@ -430,6 +430,27 @@ class AutoPilotService : Service() {
                         bmp.getPixels(px0, 0, w0, 0, 0, w0, h0)
                         bmp.recycle()
                         if (handleResultDialog(acc)) { delay(2500); continue }
+                        // a start position on screen is the best evidence there is: learn this skin fresh
+                        val fresh = BoardReader.calibrateScan(px0, w0, h0)
+                        if (fresh != null) {
+                            val prevT = BoardReader.currentLearned()
+                            val prevThr = BoardReader.occThreshold()
+                            BoardReader.setLearned(fresh.second.templates)
+                            BoardReader.setOccThreshold(fresh.second.threshold)
+                            val check = BoardReader.read(px0, w0, h0, fresh.first)
+                            if (check != null && isStartBoard(check.board)) {
+                                rect = fresh.first
+                                viewFlipped = fresh.second.flipped
+                                BoardReader.addEntry(fresh.second.templates, fresh.second.threshold, fresh.first)
+                                saveLearnedToDisk(fresh.second.templates)
+                                logLine("CALIBRATED on a new skin: board at " + fresh.first + " (flipped=" + fresh.second.flipped + ", verified, saved to the library)")
+                                delay(300)
+                                continue
+                            }
+                            BoardReader.setLearned(prevT)
+                            BoardReader.setOccThreshold(prevThr)
+                            logLine("calibration self-check failed on the scan (" + (check?.board ?: "null") + "), keeping the previous set")
+                        }
                         // a set remembers the rectangle it was learned at: try those before searching
                         for (e in BoardReader.libraryEntries()) {
                             val er = e.rect ?: continue
@@ -456,29 +477,6 @@ class AutoPilotService : Service() {
                                 }
                                 logLine("searched rect at " + found + " but the read was rejected")
                             }
-                        }
-                        // a textured skin: let the start position find the board and teach the pieces
-                        val scan = BoardReader.calibrateScan(px0, w0, h0)
-                        if (scan != null) {
-                            val prevT = BoardReader.currentLearned()
-                            val prevThr = BoardReader.occThreshold()
-                            BoardReader.setLearned(scan.second.templates)
-                            BoardReader.setOccThreshold(scan.second.threshold)
-                            val check = BoardReader.read(px0, w0, h0, scan.first)
-                            if (check == null || !isStartBoard(check.board)) {
-                                BoardReader.setLearned(prevT)
-                                BoardReader.setOccThreshold(prevThr)
-                                logLine("calibration self-check failed on the scan (" + (check?.board ?: "null") + "), keeping the previous set")
-                                delay(400)
-                                continue
-                            }
-                            rect = scan.first
-                            viewFlipped = scan.second.flipped
-                            BoardReader.addEntry(scan.second.templates, scan.second.threshold, scan.first)
-                            saveLearnedToDisk(scan.second.templates)
-                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (flipped=" + scan.second.flipped + ", verified, saved)")
-                            delay(300)
-                            continue
                         }
                         Log.w(TAG, "no board on screen yet")
                         delay(700)
