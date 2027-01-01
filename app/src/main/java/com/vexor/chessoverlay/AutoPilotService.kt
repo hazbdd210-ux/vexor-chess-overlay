@@ -681,6 +681,7 @@ class AutoPilotService : Service() {
 
     private val REMATCH_RE = Regex("(?i)^(rematch|play again|new game|next game|new bot|play bots?)$")
     private val ANY_START_RE = Regex("(?i)(rematch|play again|new game|new bot)")
+    private val REMATCH_ONLY_RE = Regex("(?i)^(rematch|play again)$")
 
     /** All visible text in the window tree, joined. Used to read the result dialog. */
     private fun treeText(acc: AutoTapService): String {
@@ -705,7 +706,8 @@ class AutoPilotService : Service() {
 
     /** True when the result dialog was found and handled (verdict written, next game pressed). */
     private fun handleResultDialog(acc: AutoTapService): Boolean {
-        val dlg = findButton(acc, ANY_START_RE) ?: return false
+        // prefer Rematch: it replays the same game immediately, while "New Bot" opens a setup screen
+        val dlg = findButton(acc, REMATCH_ONLY_RE) ?: findButton(acc, ANY_START_RE) ?: return false
         val verdict = dialogVerdict(acc)
         if (!resultWritten) {
             logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
