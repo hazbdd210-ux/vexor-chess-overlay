@@ -24,7 +24,7 @@ object BoardReader {
     private const val OCC_THRESHOLD = 900.0f
     const val PIECES = "PNBRQKpnbrqk"
     /** A piece square must match a template at least this well, or the whole read is rejected. */
-    private const val MIN_PIECE_SCORE = 0.55f
+    private const val MIN_PIECE_SCORE = 0.60f
 
     data class Rect(val x0: Float, val y0: Float, val sq: Float) {
         fun cx(c: Int) = x0 + c * sq + sq / 2f
@@ -140,6 +140,11 @@ object BoardReader {
             }
         }
         val board = sb.toString()
+        // calibration: every accepted read below 0.85 is logged with its score so the gate
+        // can be set from real numbers (a queen read as a bishop scored above 0.55 on 01 Jan)
+        if (minScore < 0.85f) {
+            android.util.Log.i("VEXOR", "low-confidence read minScore=" + minScore + " board=" + board)
+        }
         if (weak > 0) {
             android.util.Log.w("VEXOR", "reject board (confidence: " + weak + " squares below " + MIN_PIECE_SCORE + ", minScore=" + minScore + "): " + board)
             return null
