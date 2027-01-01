@@ -126,27 +126,14 @@ object BoardReader {
                     continue
                 }
                 val par = (r + c) % 2
-                // the sign of the residual says the piece's colour: bright on the square is White,
-                // dark is Black. Using it stops a white queen from being read as a black one.
-                var sum = 0f
-                for (i in v.v.indices) sum += v.v[i]
-                val whitePiece = sum >= 0f
-                fun bestOf(onlyWhite: Boolean): Pair<Char, Float> {
-                    var bestC = '?'
-                    var bs = -1e9f
-                    for (pi in 0 until 12) {
-                        val isWhite = pi < 6
-                        if (onlyWhite != isWhite) continue
-                        val tmpl = t[pi * 2 + par]
-                        var s = 0f
-                        for (i in v.v.indices) s += v.v[i] * tmpl[i]
-                        if (s > bs) { bs = s; bestC = PIECES[pi] }
-                    }
-                    return Pair(bestC, bs)
+                var best = '?'
+                var bs = -1e9f
+                for (pi in 0 until 12) {
+                    val tmpl = t[pi * 2 + par]
+                    var s = 0f
+                    for (i in v.v.indices) s += v.v[i] * tmpl[i]
+                    if (s > bs) { bs = s; best = PIECES[pi] }
                 }
-                var (bestC, bs) = bestOf(whitePiece)
-                if (bs < 0.5f) { val any = bestOf(true); val any2 = bestOf(false); val w = if (any.second >= any2.second) any else any2; bestC = w.first; bs = w.second }
-                var best = bestC
                 sb.append(best)
                 if (bs < minScore) minScore = bs
                 if (bs < MIN_PIECE_SCORE) weak++
