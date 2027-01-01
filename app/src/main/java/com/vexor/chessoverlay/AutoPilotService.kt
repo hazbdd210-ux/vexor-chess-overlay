@@ -563,6 +563,7 @@ class AutoPilotService : Service() {
                     desync = 0
                     stuckSame = 0
                     state = proof.st
+                    BoardReader.reinforce(px, w, h, rect!!, board)
                     pendingMove = null
                     retaps = 0
                     idleSince = System.currentTimeMillis()

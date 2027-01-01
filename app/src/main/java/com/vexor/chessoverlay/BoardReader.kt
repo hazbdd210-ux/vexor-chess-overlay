@@ -56,6 +56,39 @@ object BoardReader {
         return bb.array()
     }
 
+    /**
+     * Refine the learned templates from a position we have proven: every square whose piece is known
+     * is re-sampled and blended in. This is what teaches the parities the start position cannot show
+     * (the queen only sits on one square colour there), so a queen on the other colour stops reading
+     * as a knight.
+     */
+    fun reinforce(pixels: IntArray, w: Int, h: Int, rect: Rect, board: String) {
+        val t = learned ?: return
+        if (board.length != 64) return
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val ch = board[r * 8 + c]
+                if (ch == '.') continue
+                val pi = PIECES.indexOf(ch)
+                if (pi < 0) continue
+                val v = descriptor(pixels, w, h, rect, r, c) ?: continue
+                if (v.norm < occThreshold) continue
+                val slot = pi * 2 + (r + c) % 2
+                val old = t[slot]
+                if (old.size != v.v.size) continue
+                var n = 0f
+                for (i in old.indices) {
+                    old[i] = old[i] * 0.7f + v.v[i] * 0.3f
+                    n += old[i] * old[i]
+                }
+                if (n > 1e-6f) {
+                    val k = Math.sqrt(n.toDouble()).toFloat()
+                    for (i in old.indices) old[i] /= k
+                }
+            }
+        }
+    }
+
     fun decode(b: ByteArray): Array<FloatArray>? {
         try {
             if (b.size < 20 + 24 * N * N * 3 * 4) return null
