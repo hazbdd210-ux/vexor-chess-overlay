@@ -36,6 +36,13 @@ object BoardReader {
     @Volatile
     private var templates: Array<FloatArray>? = null
 
+    /** Templates learned from a start position on the current skin, used instead of the shipped ones. */
+    @Volatile
+    private var learned: Array<FloatArray>? = null
+
+    fun setLearned(t: Array<FloatArray>?) { learned = t }
+    fun hasLearned(): Boolean = learned != null
+
     fun ensureTemplates(ctx: Context) {
         if (templates != null) return
         synchronized(this) {
@@ -81,7 +88,7 @@ object BoardReader {
             }
             y += 4
         }
-        val cands = counts.entries.sortedByDescending { it.value }.take(6)
+        val cands = counts.entries.sortedByDescending { it.value }.take(12)
         for (c in cands) {
             var x1 = w; var x2 = -1; var y1 = h; var y2 = -1; var cnt = 0
             y = 0
@@ -100,7 +107,7 @@ object BoardReader {
                 y += 2
             }
             val bw = x2 - x1 + 1; val bh = y2 - y1 + 1
-            if (bw < w * 0.5f) continue
+            if (bw < w * 0.45f) continue
             if (bh < bw * 0.93f || bh > bw * 1.07f) continue
             if (cnt < (w * h) / 40) continue
             return Rect(x1.toFloat(), y1.toFloat(), bw / 8f)
@@ -109,7 +116,7 @@ object BoardReader {
     }
 
     fun read(pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
-        val t = templates ?: return null
+        val t = learned ?: templates ?: return null
         val sb = StringBuilder(64)
         var minScore = 1f
         var emptyCount = 0
@@ -154,6 +161,37 @@ object BoardReader {
             return null
         }
         return Read(board, minScore, "empty=" + emptyCount + " minScore=" + (minScore * 100).toInt() / 100.0f)
+    }
+
+    private val START = "rnbqkbnr" + "pppppppp" + ".".repeat(32) + "PPPPPPPP" + "RNBQKBNR"
+
+    /**
+     * Learn the 24 templates from a screenshot of the start position, so any board skin becomes
+     * readable without shipping a template set for it. The start position is checked structurally:
+     * the two rows at each end full, the four rows between empty.
+     */
+    fun calibrate(pixels: IntArray, w: Int, h: Int, rect: Rect): Array<FloatArray>? {
+        val out = arrayOfNulls<FloatArray>(24)
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val v = descriptor(pixels, w, h, rect, r, c) ?: return null
+                val occupied = v.norm >= OCC_THRESHOLD
+                val expected = START[r * 8 + c] != '.'
+                if (occupied != expected) return null
+                if (occupied) {
+                    val pi = PIECES.indexOf(START[r * 8 + c])
+                    if (pi < 0) return null
+                    val slot = pi * 2 + (r + c) % 2
+                    if (out[slot] == null) out[slot] = v.v
+                }
+            }
+        }
+        for (pi in 0 until 12) {
+            for (p in 0 until 2) {
+                if (out[pi * 2 + p] == null) out[pi * 2 + p] = out[pi * 2 + (1 - p)]
+            }
+        }
+        return Array(24) { out[it] ?: return null }
     }
 
     /** Reject impossible positions: a misread board must never drive a tap. */

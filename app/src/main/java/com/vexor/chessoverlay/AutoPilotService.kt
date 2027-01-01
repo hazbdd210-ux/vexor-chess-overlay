@@ -407,6 +407,16 @@ class AutoPilotService : Service() {
                 bmp.recycle()
                 val rd = BoardReader.read(px, w, h, rect!!)
                 if (rd == null) {
+                    // an unknown board skin: if this is the start position, learn its pieces right here
+                    if (nullCount % 3 == 0) {
+                        val cal = BoardReader.calibrate(px, w, h, rect!!)
+                        if (cal != null) {
+                            BoardReader.setLearned(cal)
+                            logLine("CALIBRATED templates from the start position on this skin")
+                            delay(300)
+                            continue
+                        }
+                    }
                     if (promoPending && promoTries < 5) {
                         promoTries++
                         tapPromotion(acc)
