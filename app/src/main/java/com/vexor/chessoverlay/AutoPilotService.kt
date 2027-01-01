@@ -213,6 +213,8 @@ class AutoPilotService : Service() {
 
     override fun onDestroy() {
         releaseScreenOn()
+        try { lastFrame?.recycle() } catch (_: Throwable) {}
+        lastFrame = null
         running = false
         // asked to stop, so the watchdog must not report it as a death
         try { prefs().edit().putBoolean("pilotActive", false).apply() } catch (_: Exception) {}
@@ -543,9 +545,11 @@ class AutoPilotService : Service() {
                     continue
                 }
                 bmpW = bmp.width; bmpH = bmp.height
-                if (pendingMove != null) {
+                // one copy only, and only once the move has already failed to appear: copying on
+                // every pending frame churns 10MB a frame and slows the loop that waits for it
+                if (pendingMove != null && lastFrame == null &&
+                    System.currentTimeMillis() - pendingTs > 3000) {
                     try {
-                        lastFrame?.recycle()
                         lastFrame = bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
                     } catch (_: Throwable) { lastFrame = null }
                 }
@@ -976,6 +980,8 @@ class AutoPilotService : Service() {
                                     logLine(if (ok) "stuck frame saved to files/stuck.png (" + frame.width + "x" + frame.height + ")" else "stuck frame could not be encoded")
                                 }
                             } catch (t: Throwable) { logLine("could not save the stuck frame: " + t.message) }
+                            try { lastFrame?.recycle() } catch (_: Throwable) {}
+                            lastFrame = null
                             anchorFrom(rd.board, onnxScan != null)
                             stuckSame = 0
                             delay(1200)
@@ -1266,6 +1272,8 @@ class AutoPilotService : Service() {
         val stc = if (screenWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
         lastMove = uci
+        lastFrame?.recycle()
+        lastFrame = null
         logLine("tap " + uci + " from=(" + r.cx(sfc).toInt() + "," + r.cy(sfr).toInt() + ") to=(" +
             r.cx(stc).toInt() + "," + r.cy(str).toInt() + ") rect=(" + r.x0.toInt() + "," + r.y0.toInt() + ") sq=" + r.sq.toInt() +
             " white_bottom=" + screenWhite)
