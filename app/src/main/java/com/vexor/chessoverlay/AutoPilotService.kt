@@ -69,6 +69,7 @@ class AutoPilotService : Service() {
     private var onnxReady = false
     private var onnxSide: Boolean? = null
     private var lowConf = 0
+    private var readCount = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -539,9 +540,9 @@ class AutoPilotService : Service() {
                     rd = BoardReader.read(px, w, h, rect!!)
                 }
                 // every tap is gated on how sure the reader is about every square
-                if (onnxScan != null && rd != null && rd.minScore < 0.80f) {
+                if (onnxScan != null && rd != null && (rd.minScore < 0.80f || onnxScan.agreement < 0.85f) && !promoPending) {
                     lowConf++
-                    Log.w(TAG, "onnx low confidence " + rd.minScore + " (" + lowConf + ") board=" + rd.board)
+                    Log.w(TAG, "onnx doubtful read conf=" + rd.minScore + " agreement=" + onnxScan.agreement + " (" + lowConf + ") board=" + rd.board)
                     if (lowConf >= 10) {
                         logLine("onnx: ten doubtful reads in a row, giving up on this game (" + rd.board + ")")
                         writeResult("UNKNOWN", "onnx low confidence")
@@ -606,6 +607,10 @@ class AutoPilotService : Service() {
                     continue
                 }
                 nullSince = 0L; nullCount = 0
+                if (onnxScan != null) {
+                    readCount++
+                    if (readCount % 5 == 0 && handleResultDialog(acc)) { delay(2500); continue }
+                }
                 // chess.com draws the board from our own side, so a Black game reads 180-rotated
                 val board = if (onnxScan == null && viewFlipped) rd.board.reversed() else rd.board
                 if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }

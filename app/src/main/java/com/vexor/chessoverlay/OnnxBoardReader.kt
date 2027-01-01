@@ -28,7 +28,8 @@ object OnnxBoardReader {
         val quarterTurns: Int,
         val inView: Float,
         val corners: FloatArray,    // 4 x (x,y) in image pixels
-        val square: Float           // side of one square in image pixels
+        val square: Float,          // side of one square in image pixels
+        val agreement: Float        // share of squares the four quarter turns read the same way
     )
 
     private var env: OrtEnvironment? = null
@@ -132,8 +133,9 @@ object OnnxBoardReader {
         } finally { out.close(); input.close() }
         // average the four readings, each turned back first
         val avg = FloatArray(13 * 64)
+        val backGrid = Array(4) { FloatArray(13 * 64) }
         for (n in 0 until 4) {
-            val back = FloatArray(13 * 64)
+            val back = backGrid[n]
             for (cl in 0 until 13) {
                 val plane = FloatArray(64) { probs[(n * 13 + cl) * 64 + it] }
                 val un = rot90cw(plane, n)
@@ -141,6 +143,21 @@ object OnnxBoardReader {
             }
             for (i in back.indices) avg[i] += back[i] / 4f
         }
+        // a dialog or a finger over part of the board does not survive being read four ways:
+        // count the squares where every quarter turn agrees, and refuse the read when few do
+        var agreeSquares = 0
+        for (sq0 in 0 until 64) {
+            var best0 = 0; var bv0 = -1f
+            for (cl in 0 until 13) { val v = backGrid[0][cl * 64 + sq0]; if (v > bv0) { bv0 = v; best0 = cl } }
+            var same = true
+            for (n in 1 until 4) {
+                var bestN = 0; var bvN = -1f
+                for (cl in 0 until 13) { val v = backGrid[n][cl * 64 + sq0]; if (v > bvN) { bvN = v; bestN = cl } }
+                if (bestN != best0) { same = false; break }
+            }
+            if (same) agreeSquares++
+        }
+        val agreement = agreeSquares / 64f
         // which way is up
         val rotAvg = FloatArray(4)
         for (n in 0 until 4) {
@@ -173,7 +190,7 @@ object OnnxBoardReader {
         var minConf = 1f
         for (v in orderedConf) if (v < minConf) minConf = v
         val squareSide = Math.hypot((c[2] - c[0]).toDouble(), (c[3] - c[1]).toDouble()).toFloat() / 8f
-        return Scan(sb.toString(), minConf, whiteAtBottom, quarterTurns, sigmoid(present), c, squareSide)
+        return Scan(sb.toString(), minConf, whiteAtBottom, quarterTurns, sigmoid(present), c, squareSide, agreement)
     }
 
     // ---- geometry and bitmaps -------------------------------------------------------------
