@@ -228,6 +228,26 @@ object BoardReader {
         return Array(24) { out[it] ?: return null }
     }
 
+    /**
+     * When the board cannot be found by colour (textured skins), sweep the expected band and let the
+     * start-position structure find it: the board is full width, so sq = w/8, and the top is somewhere
+     * in the upper third. Returns the rect and the templates together.
+     */
+    fun calibrateScan(pixels: IntArray, w: Int, h: Int): Pair<Rect, Array<FloatArray>>? {
+        val sq = w / 8f
+        val from = (h * 0.20f).toInt()
+        val to = (h * 0.42f).toInt()
+        var y = from
+        while (y <= to) {
+            if (y + 8 * sq <= h) {
+                val cal = calibrate(pixels, w, h, Rect(0f, y.toFloat(), sq))
+                if (cal != null) return Pair(Rect(0f, y.toFloat(), sq), cal)
+            }
+            y += 2
+        }
+        return null
+    }
+
     /** Reject impossible positions: a misread board must never drive a tap. */
     private fun plausible(b: String): Boolean {
         if (b.length != 64) return false
