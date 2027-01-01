@@ -83,7 +83,9 @@ object OnnxBoardReader {
             val ch = (cand[3] - cand[1]).toInt().coerceAtLeast(64)
             val crop = Bitmap.createBitmap(bmp, cand[0].toInt(), cand[1].toInt(), cw, ch)
             val res = lookTwice(crop, e, fs)
-            crop.recycle()
+            // createBitmap hands back the source itself when the crop is the whole image:
+            // recycling that would recycle the frame we are still reading
+            if (crop !== bmp) crop.recycle()
             if (res != null) {
                 val cc = res.first
                 for (i in 0 until 4) { cc[i * 2] += cand[0]; cc[i * 2 + 1] += cand[1] }
