@@ -451,7 +451,15 @@ class AutoPilotService : Service() {
                         onnxScan = sc
                         rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
                         viewFlipped = false
-                        onnxSide = sc.whiteAtBottom
+                        // the side is decided once per game and only an exact start position may set
+                        // it: the model's side-at-the-bottom is its least reliable output, and a
+                        // mid-game flip would have the pilot playing the opponent's moves
+                        if (isStartBoard(sc.board)) {
+                            if (sc.whiteAtBottom != myWhite) {
+                                logLine("side from the start position: " + (if (sc.whiteAtBottom) "white" else "black"))
+                            }
+                            onnxSide = sc.whiteAtBottom
+                        }
                     } else {
                         Log.w(TAG, "onnx: no board in view (" + (sc?.inView ?: -1f) + ")")
                     }
