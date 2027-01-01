@@ -418,8 +418,8 @@ class OverlayService : Service() {
             updateUi()
         }
 
-        // hiding the panel puts it away and leaves the pilot playing: a small bubble stays on
-        // the board so he can bring the panel back or stop the run from there
+        // hiding puts the panel away completely and leaves the pilot playing: opening the app
+        // brings the panel back, Stop and all
         view.findViewById<Button>(R.id.btnHide).setOnClickListener { hidePanel() }
 
         // while the pilot is playing, three empty fields read as a broken app: show one line

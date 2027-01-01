@@ -76,13 +76,14 @@ class AutoPilotService : Service() {
     private var readCount = 0
     private var promoFromBoard = ""
     private var dialogHandled = false
-    private var screenWhiteAtBottom = true
     private var minAgreement = 1f
     private var badBoards = 0
     private var lastShotSave = 0L
     // true only when the frame being played came out of the model, not the template reader
     @Volatile private var frameFromModel = false
     private var loggedGeom = false
+    // the frame the pilot is looking at while it waits for its own move to land
+    private var lastFrame: android.graphics.Bitmap? = null
     // the orientation is a property of the game, not of one frame: the model's per-frame
     // white-at-bottom guess is wrong on some skins and mirroring every tap silently
     @Volatile private var gameWhiteBottom: Boolean? = null
@@ -542,6 +543,12 @@ class AutoPilotService : Service() {
                     continue
                 }
                 bmpW = bmp.width; bmpH = bmp.height
+                if (pendingMove != null) {
+                    try {
+                        lastFrame?.recycle()
+                        lastFrame = bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    } catch (_: Throwable) { lastFrame = null }
+                }
                 // whatever happens below, nothing may be tapped while another app is in front
                 val fg0 = foregroundPkg(acc)
                 if (fg0 != null && fg0 != "com.chess") {
@@ -577,7 +584,6 @@ class AutoPilotService : Service() {
                                 " rect=(" + sc.corners[0].toInt() + "," + sc.corners[1].toInt() + ") sq=" + sc.square.toInt() +
                                 " in_view=" + sc.inView)
                         }
-                        screenWhiteAtBottom = sc.whiteAtBottom
                         if (sc.agreement < minAgreement) minAgreement = sc.agreement
                         // the side is decided once per game and only an exact start position may set
                         // it: the model's side-at-the-bottom is its least reliable output, and a
@@ -816,6 +822,7 @@ class AutoPilotService : Service() {
                         setNotif("stuck: the promotion never landed, pilot stopped")
                         writeResult("STUCK", "promotion never accepted")
                         running = false
+                        stopSelf()
                         break
                     }
                     rect = null
@@ -905,7 +912,9 @@ class AutoPilotService : Service() {
                     if (System.currentTimeMillis() - lastStartTap < 9000) { delay(600); continue }
                     lastStartTap = System.currentTimeMillis()
                     val btn = findButton(acc, REMATCH_RE) ?: findButton(acc, ANY_START_RE)
-                    if (btn != null) {
+                    if (btn != null && guideOnly) {
+                        logLine("game over: guide mode, not pressing \"" + btn.second + "\"")
+                    } else if (btn != null) {
                         logLine("game over: tapping \"" + btn.second + "\" from the accessibility tree at " +
                             btn.first[0].toInt() + "," + btn.first[1].toInt())
                         acc.tap(btn.first[0], btn.first[1], 60L) { ok -> Log.i(TAG, "start-game tap ok=$ok") }
@@ -926,7 +935,7 @@ class AutoPilotService : Service() {
                         delay(400)
                         continue
                     }
-                    if (age > 3000 && !orientationProbed && !promoPending) {
+                    if (age > 3000 && !orientationProbed && !promoPending && frameFromModel) {
                         // the board took none of the taps: either the position is wrong or the
                         // board is the other way up. Try the mirror once before giving up.
                         orientationProbed = true
@@ -952,14 +961,20 @@ class AutoPilotService : Service() {
                                 setNotif("stuck: could not play a move, pilot stopped")
                                 writeResult("STUCK", "move rejected three times at the same position")
                                 running = false
+                                stopSelf()
                                 break
                             }
                             logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
                             try {
-                                val ok = java.io.FileOutputStream(java.io.File(filesDir, "stuck.png")).use { out ->
-                                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                val frame = lastFrame
+                                if (frame == null || frame.isRecycled) {
+                                    logLine("no frame was kept for the stuck dump")
+                                } else {
+                                    val ok = java.io.FileOutputStream(java.io.File(filesDir, "stuck.png")).use { out ->
+                                        frame.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                    }
+                                    logLine(if (ok) "stuck frame saved to files/stuck.png (" + frame.width + "x" + frame.height + ")" else "stuck frame could not be encoded")
                                 }
-                                logLine(if (ok) "stuck frame saved to files/stuck.png (" + bmp.width + "x" + bmp.height + ")" else "stuck frame could not be encoded")
                             } catch (t: Throwable) { logLine("could not save the stuck frame: " + t.message) }
                             anchorFrom(rd.board, onnxScan != null)
                             stuckSame = 0
@@ -1122,6 +1137,8 @@ class AutoPilotService : Service() {
 
     /** True when the result dialog was found and handled (verdict written, next game pressed). */
     private fun handleResultDialog(acc: AutoTapService): Boolean {
+        // a guide run watches: it must not press Rematch and start a game by itself
+        if (guideOnly) return false
         // prefer Rematch: it replays the same game immediately, while "New Bot" opens a setup screen
         val rematch = findButton(acc, REMATCH_ONLY_RE)
         val verdict = dialogVerdict(acc)
