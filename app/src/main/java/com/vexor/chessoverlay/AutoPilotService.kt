@@ -58,6 +58,7 @@ class AutoPilotService : Service() {
     private var gameOverBoard = ""
     private var retaps = 0
     private var stuckSame = 0
+    private var stuckTotal = 0
     private var lastStartTap = 0L
     private var bmpW = 1080
     private var bmpH = 2400
@@ -475,12 +476,21 @@ class AutoPilotService : Service() {
                         pendingMove = null
                         retaps = 0
                         if (stuckSame >= 3) {
-                            // three attempts at the same rejected move: stop instead of hammering the board
-                            logLine("STUCK: the board rejects every move at " + ChessEngine.toFen(state) + " - stopping the pilot")
-                            setNotif("stuck: could not play a move, pilot stopped")
-                            writeResult("STUCK", "move rejected three times")
-                            running = false
-                            break
+                            // the board rejects our move: our turn or our position is wrong.
+                            // recover once by trusting a fresh read, then give up honestly.
+                            stuckTotal++
+                            if (stuckTotal >= 3) {
+                                logLine("STUCK: the board rejects every move at " + ChessEngine.toFen(state) + " - stopping the pilot")
+                                setNotif("stuck: could not play a move, pilot stopped")
+                                writeResult("STUCK", "move rejected three times at the same position")
+                                running = false
+                                break
+                            }
+                            logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
+                            anchorFrom(rd.board)
+                            stuckSame = 0
+                            delay(1200)
+                            continue
                         }
                         delay(600)
                         continue
