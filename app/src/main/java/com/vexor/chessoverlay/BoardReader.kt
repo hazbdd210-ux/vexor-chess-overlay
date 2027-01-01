@@ -132,7 +132,30 @@ object BoardReader {
                 if (bs < minScore) minScore = bs
             }
         }
-        return Read(sb.toString(), minScore, "empty=" + emptyCount + " minScore=" + (minScore * 100).toInt() / 100.0f)
+        val board = sb.toString()
+        if (!plausible(board)) return null
+        return Read(board, minScore, "empty=" + emptyCount + " minScore=" + (minScore * 100).toInt() / 100.0f)
+    }
+
+    /** Reject impossible positions: a misread board must never drive a tap. */
+    private fun plausible(b: String): Boolean {
+        if (b.length != 64) return false
+        var wk = 0; var bk = 0; var wp = 0; var bp = 0; var wn = 0; var bn = 0
+        for (i in 0 until 64) {
+            val c = b[i]
+            when (c) {
+                'K' -> wk++
+                'k' -> bk++
+                'P' -> { wp++; if (i < 8) return false }
+                'p' -> { bp++; if (i >= 56) return false }
+                else -> {}
+            }
+            if (c.isUpperCase()) wn++ else if (c != '.') bn++
+        }
+        if (wk != 1 || bk != 1) return false
+        if (wn > 16 || bn > 16) return false
+        if (wp > 8 || bp > 8) return false
+        return true
     }
 
     private class Desc(val v: FloatArray, val norm: Float)

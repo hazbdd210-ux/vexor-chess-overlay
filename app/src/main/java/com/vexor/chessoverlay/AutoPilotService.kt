@@ -239,6 +239,7 @@ class AutoPilotService : Service() {
                     continue
                 }
                 stable++
+                if (stable < 2) { delay(200); continue }
 
                 val fg = foregroundPkg(acc)
                 if (fg != null && fg != "com.chess") {
@@ -313,6 +314,16 @@ class AutoPilotService : Service() {
                             tapMove(acc, uci)
                             pendingMove = uci
                             pendingTs = System.currentTimeMillis()
+                            // the result dialog covers the board, so a mating move is
+                            // detected here instead of waiting for the board to confirm
+                            val ns = ChessEngine.applyUci(state, uci)
+                            if (ns != null && ChessEngine.isMate(ns)) {
+                                state = ns
+                                writeResult("WIN", "mate")
+                                gameOver = true
+                                delay(300)
+                                continue
+                            }
                         } else delay(700)
                     } else {
                         if (System.currentTimeMillis() - idleSince > 30000) {
@@ -363,6 +374,16 @@ class AutoPilotService : Service() {
         }
     }
 
+    private fun writeResult(result: String, why: String) {
+        val line = "RESULT $result ($why) moves=$movesPlayed fen=${ChessEngine.toFen(state)} at=${System.currentTimeMillis()}"
+        logLine(line)
+        try {
+            java.io.File(filesDir, "vexor-results.txt").appendText(line + "\n")
+        } catch (_: Exception) {}
+        setNotif("game over: $result after $movesPlayed moves")
+        if (result == "WIN") learnFromWin()
+    }
+
     /** Records the result in a small file the next run can read, and stops playing. */
     private fun checkGameOver() {
         val mate = ChessEngine.isMate(state)
@@ -374,14 +395,7 @@ class AutoPilotService : Service() {
             mate -> "WIN"
             else -> "DRAW"
         }
-        val line = "RESULT $result moves=$movesPlayed fen=${ChessEngine.toFen(state)} at=${System.currentTimeMillis()}"
-        logLine(line)
-        try {
-            val f = java.io.File(filesDir, "vexor-results.txt")
-            f.appendText("$line\n")
-        } catch (_: Exception) {}
-        if (result == "WIN") learnFromWin()
-        setNotif("game over: $result after $movesPlayed moves")
+        writeResult(result, if (mate) "mate" else "stalemate")
         gameOver = true
     }
 
