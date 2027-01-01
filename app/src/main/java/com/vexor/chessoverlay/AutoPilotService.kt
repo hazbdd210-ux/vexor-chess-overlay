@@ -333,21 +333,30 @@ class AutoPilotService : Service() {
     /** A calibrated set is kept on disk so the next game on the same skin needs no start position. */
     private fun saveLearnedToDisk(t: Array<FloatArray>) {
         try {
-            learnedFile().writeBytes(BoardReader.encode(t))
-            prefs().edit().putFloat("occThreshold", BoardReader.occThreshold()).apply()
-        } catch (e: Exception) { logLine("could not save the learned set: " + e.message) }
+            libraryFile().writeBytes(BoardReader.encodeLibrary())
+        } catch (e: Exception) { logLine("could not save the learned library: " + e.message) }
     }
+
+    private fun libraryFile() = java.io.File(filesDir, "pieces_library.bin")
 
     private fun loadLearnedFromDisk() {
         try {
+            val lib = libraryFile()
+            if (lib.exists()) {
+                val entries = BoardReader.decodeLibrary(lib.readBytes())
+                if (entries != null && entries.isNotEmpty()) {
+                    for (e in entries) BoardReader.addEntry(e.t, e.thr, e.rect)
+                    logLine("loaded " + entries.size + " learned set(s) from the library")
+                    return
+                }
+            }
             val f = learnedFile()
             if (!f.exists()) return
             val t = BoardReader.decode(f.readBytes()) ?: return
-            BoardReader.setLearned(t)
             val thr = prefs().getFloat("occThreshold", 0f)
-            if (thr > 1f) BoardReader.setOccThreshold(thr)
-            logLine("loaded the learned template set from disk (" + f.length() + " bytes)")
-        } catch (_: Exception) {}
+            BoardReader.addEntry(t, if (thr > 1f) thr else BoardReader.occThreshold(), null)
+            logLine("migrated the old learned set into the library")
+        } catch (e: Exception) { logLine("could not load the learned library: " + e.message) }
     }
 
     private fun prefs() = getSharedPreferences("vexor", MODE_PRIVATE)
@@ -421,6 +430,18 @@ class AutoPilotService : Service() {
                         bmp.getPixels(px0, 0, w0, 0, 0, w0, h0)
                         bmp.recycle()
                         if (handleResultDialog(acc)) { delay(2500); continue }
+                        // a set remembers the rectangle it was learned at: try those before searching
+                        for (e in BoardReader.libraryEntries()) {
+                            val er = e.rect ?: continue
+                            val hit = BoardReader.readAll(px0, w0, h0, er).firstOrNull()
+                            if (hit != null) {
+                                rect = er
+                                BoardReader.adopt(hit.first)
+                                logLine("board rect from the library: " + er + " read=" + hit.second.board)
+                                break
+                            }
+                        }
+                        if (rect != null) { delay(200); continue }
                         // a textured skin defeats the colour finder; the learned set can still place the board
                         val known = BoardReader.currentLearned()
                         if (known != null) {
@@ -453,6 +474,7 @@ class AutoPilotService : Service() {
                             }
                             rect = scan.first
                             viewFlipped = scan.second.flipped
+                            BoardReader.addEntry(scan.second.templates, scan.second.threshold, scan.first)
                             saveLearnedToDisk(scan.second.templates)
                             logLine("CALIBRATED on a new skin: board at " + scan.first + " (flipped=" + scan.second.flipped + ", verified, saved)")
                             delay(300)
@@ -488,6 +510,7 @@ class AutoPilotService : Service() {
                             continue
                         }
                         viewFlipped = cal.flipped
+                        BoardReader.addEntry(cal.templates, cal.threshold, rect!!)
                         saveLearnedToDisk(cal.templates)
                         logLine("CALIBRATED from the start position (flipped=" + cal.flipped + ", verified, saved)")
                         delay(300)

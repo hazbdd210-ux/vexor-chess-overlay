@@ -103,6 +103,85 @@ object BoardReader {
             return out
         } catch (_: Exception) { return null }
     }
+    /** One skin we have learned: its templates, the bar it was learned with, and where the board sat. */
+    class Entry(val t: Array<FloatArray>, val thr: Float, val rect: Rect?)
+
+    private val library = java.util.concurrent.CopyOnWriteArrayList<Entry>()
+
+    fun libraryEntries(): List<Entry> = library.toList()
+
+    fun addEntry(t: Array<FloatArray>, thr: Float, rect: Rect?) {
+        if (rect != null) library.removeAll { e ->
+            e.rect != null && Math.abs(e.rect.y0 - rect.y0) < 2f && Math.abs(e.rect.sq - rect.sq) < 2f
+        }
+        library.add(0, Entry(t, thr, rect))
+        while (library.size > 6) library.removeAt(library.size - 1)
+        adopt(library[0])
+    }
+
+    fun clearLibrary() { library.clear() }
+
+    fun adopt(e: Entry) {
+        learned = e.t
+        if (e.thr > 1f) occThreshold = e.thr
+    }
+
+    /** Every set worth trying: what we learned first, then the shipped one. */
+    fun candidateSets(): List<Entry> {
+        val out = ArrayList<Entry>(library)
+        val ship = templates
+        if (ship != null) out.add(Entry(ship, OCC_THRESHOLD, null))
+        return out
+    }
+
+    /** Every set that can read this rectangle, best confidence first. */
+    fun readAll(pixels: IntArray, w: Int, h: Int, rect: Rect): List<Pair<Entry, Read>> {
+        val out = ArrayList<Pair<Entry, Read>>()
+        for (e in candidateSets()) {
+            val r = readWith(e.t, e.thr, pixels, w, h, rect) ?: continue
+            out.add(Pair(e, r))
+        }
+        out.sortByDescending { it.second.minScore }
+        return out
+    }
+
+    /** Magic, count, then per entry: threshold, rectangle, 24 patches. */
+    fun encodeLibrary(): ByteArray {
+        val n = library.size
+        val per = 16 + 24 * N * N * 3 * 4
+        val bb = java.nio.ByteBuffer.allocate(12 + n * per).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("VXLIB2\u0000\u0000".toByteArray(Charsets.ISO_8859_1))
+        bb.putInt(n)
+        for (e in library) {
+            bb.putFloat(e.thr)
+            val r = e.rect
+            bb.putFloat(r?.x0 ?: 0f); bb.putFloat(r?.y0 ?: -1f); bb.putFloat(r?.sq ?: 0f)
+            for (k in 0 until 24) for (f in e.t[k]) bb.putFloat(f)
+        }
+        return bb.array()
+    }
+
+    fun decodeLibrary(b: ByteArray): List<Entry>? {
+        try {
+            val per = 16 + 24 * N * N * 3 * 4
+            if (b.size < 12) return null
+            val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val magic = ByteArray(8); bb.get(magic)
+            if (String(magic, Charsets.ISO_8859_1) != "VXLIB2\u0000\u0000") return null
+            val n = bb.int
+            if (n <= 0 || b.size < 12 + n * per) return null
+            val out = ArrayList<Entry>(n)
+            for (k in 0 until n) {
+                val thr = bb.float
+                val x0 = bb.float; val y0 = bb.float; val sq = bb.float
+                val t = Array(24) { FloatArray(N * N * 3) }
+                for (pi in 0 until 24) for (i in 0 until N * N * 3) t[pi][i] = bb.float
+                out.add(Entry(t, thr, if (sq > 1f) Rect(x0, y0, sq) else null))
+            }
+            return out
+        } catch (_: Exception) { return null }
+    }
+
     fun hasLearned(): Boolean = learned != null
 
     fun ensureTemplates(ctx: Context) {
@@ -218,8 +297,21 @@ object BoardReader {
         return Rect(0f, bestY, sq)
     }
 
+    /**
+     * Read with every set we have and keep the one that recognises this skin. The sets identify
+     * themselves by which one reads the board; the caller still refuses any board it cannot prove.
+     */
     fun read(pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
-        val t = learned ?: templates ?: return null
+        val all = readAll(pixels, w, h, rect)
+        if (all.isEmpty()) return null
+        val best = all[0]
+        val cur = library.firstOrNull()
+        if (cur == null || best.first !== cur) adopt(best.first)
+        return best.second
+    }
+
+    /** Read the board with one specific set and one specific occupancy bar. */
+    fun readWith(t: Array<FloatArray>, thr: Float, pixels: IntArray, w: Int, h: Int, rect: Rect): Read? {
         val sb = StringBuilder(64)
         var minScore = 1f
         var emptyCount = 0
@@ -230,7 +322,7 @@ object BoardReader {
                     android.util.Log.w("VEXOR", "descriptor null at r=" + r + " c=" + c + " rect=" + rect + " w=" + w + " h=" + h)
                     return null
                 }
-                if (v.norm < occThreshold) {
+                if (v.norm < thr) {
                     sb.append('.')
                     emptyCount++
                     continue
