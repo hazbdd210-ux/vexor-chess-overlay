@@ -57,9 +57,36 @@ class AutoPilotService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var keepOnView: android.view.View? = null
+
+    /** A one-pixel invisible window with FLAG_KEEP_SCREEN_ON keeps the display awake without adb. */
+    private fun addKeepScreenOn() {
+        try {
+            if (keepOnView != null) return
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            val v = android.view.View(this)
+            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") android.view.WindowManager.LayoutParams.TYPE_PHONE
+            val lp = android.view.WindowManager.LayoutParams(
+                1, 1, type,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                android.graphics.PixelFormat.TRANSLUCENT
+            )
+            wm.addView(v, lp)
+            keepOnView = v
+            logLine("keep-screen-on window added")
+        } catch (e: Throwable) {
+            logLine("keep-screen-on failed: " + e.message)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        addKeepScreenOn()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
