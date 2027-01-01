@@ -424,17 +424,22 @@ class AutoPilotService : Service() {
                         // a textured skin: let the start position find the board and teach the pieces
                         val scan = BoardReader.calibrateScan(px0, w0, h0)
                         if (scan != null) {
-                            BoardReader.setLearned(scan.second)
+                            val prevT = BoardReader.currentLearned()
+                            val prevThr = BoardReader.occThreshold()
+                            BoardReader.setLearned(scan.second.templates)
+                            BoardReader.setOccThreshold(scan.second.threshold)
                             val check = BoardReader.read(px0, w0, h0, scan.first)
                             if (check == null || !isStartBoard(check.board)) {
-                                BoardReader.setLearned(null)
-                                logLine("calibration self-check failed on the scan (" + (check?.board ?: "null") + ")")
+                                BoardReader.setLearned(prevT)
+                                BoardReader.setOccThreshold(prevThr)
+                                logLine("calibration self-check failed on the scan (" + (check?.board ?: "null") + "), keeping the previous set")
                                 delay(400)
                                 continue
                             }
                             rect = scan.first
-                            saveLearnedToDisk(scan.second)
-                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (verified, saved)")
+                            viewFlipped = scan.second.flipped
+                            saveLearnedToDisk(scan.second.templates)
+                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (flipped=" + scan.second.flipped + ", verified, saved)")
                             delay(300)
                             continue
                         }
@@ -454,17 +459,22 @@ class AutoPilotService : Service() {
                     // an unknown board skin: if this is the start position, learn its pieces right here
                     val cal = BoardReader.calibrate(px, w, h, rect!!)
                     if (cal != null) {
+                        val prevT = BoardReader.currentLearned()
+                        val prevThr = BoardReader.occThreshold()
+                        BoardReader.setLearned(cal.templates)
+                        BoardReader.setOccThreshold(cal.threshold)
                         // self-check: the learned set must read the start position back exactly
-                        BoardReader.setLearned(cal)
                         val check = BoardReader.read(px, w, h, rect!!)
                         if (check == null || !isStartBoard(check.board)) {
-                            BoardReader.setLearned(null)
-                            logLine("calibration self-check failed (" + (check?.board ?: "null") + "), not using it")
+                            BoardReader.setLearned(prevT)
+                            BoardReader.setOccThreshold(prevThr)
+                            logLine("calibration self-check failed (" + (check?.board ?: "null") + "), keeping the previous set")
                             delay(400)
                             continue
                         }
-                        saveLearnedToDisk(cal)
-                        logLine("CALIBRATED templates from the start position on this skin (verified, saved)")
+                        viewFlipped = cal.flipped
+                        saveLearnedToDisk(cal.templates)
+                        logLine("CALIBRATED from the start position (flipped=" + cal.flipped + ", verified, saved)")
                         delay(300)
                         continue
                     }
@@ -728,6 +738,11 @@ class AutoPilotService : Service() {
         state.whiteToMove = myWhite
         movesSoFar.clear()
         posCounts.clear()
+        stuckSame = 0
+        stuckTotal = 0
+        idleSince = System.currentTimeMillis()
+        nullSince = 0L
+        nullCount = 0
         movesPlayed = 0
         pendingMove = null
         retaps = 0
@@ -772,7 +787,8 @@ class AutoPilotService : Service() {
         val rematch = findButton(acc, REMATCH_ONLY_RE)
         val verdict = dialogVerdict(acc)
         // a button alone is not a result: the aborted-game and setup screens also have one
-        val dlg = rematch ?: (if (verdict != "UNKNOWN") findButton(acc, ANY_START_RE) else null) ?: return false
+        // only a dialog that offers Rematch is a result dialog; loose text elsewhere is not proof
+        val dlg = rematch ?: return false
         if (!resultWritten) {
             logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
             writeResult(verdict, "result dialog: " + dlg.second)

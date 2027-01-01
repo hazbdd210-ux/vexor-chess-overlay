@@ -45,6 +45,7 @@ object BoardReader {
 
     fun setLearned(t: Array<FloatArray>?) { learned = t }
     fun occThreshold(): Float = occThreshold
+    fun currentLearned(): Array<FloatArray>? = learned
     fun setOccThreshold(v: Float) { if (v > 1f) occThreshold = v }
 
     /** Serialise a learned set so it survives a restart: magic, header, then 24 float32 patches. */
@@ -231,7 +232,9 @@ object BoardReader {
      * readable without shipping a template set for it. The start position is checked structurally:
      * the two rows at each end full, the four rows between empty.
      */
-    fun calibrate(pixels: IntArray, w: Int, h: Int, rect: Rect): Array<FloatArray>? {
+    class Calibration(val templates: Array<FloatArray>, val threshold: Float, val flipped: Boolean)
+
+    fun calibrate(pixels: IntArray, w: Int, h: Int, rect: Rect): Calibration? {
         // occupancy is judged by the gap between the 32 most textured squares and the rest,
         // not by a fixed threshold: on a textured skin empty squares also carry grain.
         val norms = FloatArray(64)
@@ -246,6 +249,13 @@ object BoardReader {
         val sorted = norms.sortedArrayDescending()
         if (sorted[31] < sorted[32] * 1.15f) return null
         val thr = (sorted[31] + sorted[32]) / 2f
+        // orientation: the side drawn at the bottom is the bright side for White.
+        // If the near rows are the dark pieces the board is rotated and START must be mirrored.
+        var near = 0f
+        var far = 0f
+        for (i in 48 until 64) near += signedBrightness(pixels, w, h, rect, i / 8, i % 8)
+        for (i in 0 until 16) far += signedBrightness(pixels, w, h, rect, i / 8, i % 8)
+        val flipped = near < far
         // remember where this skin separates empty from occupied, so reads use the same bar
         var maxEmpty = 0f
         var minOccupied = Float.MAX_VALUE
@@ -266,7 +276,8 @@ object BoardReader {
             val expected = START[i] != '.'
             if (occupied != expected) return null
             if (expected) {
-                val pi = PIECES.indexOf(START[i])
+                val piece = if (flipped) START[63 - i] else START[i]
+                val pi = PIECES.indexOf(piece)
                 if (pi < 0) return null
                 val slot = pi * 2 + ((i / 8) + (i % 8)) % 2
                 if (out[slot] == null) out[slot] = vs[i]
@@ -277,7 +288,23 @@ object BoardReader {
                 if (out[pi * 2 + p] == null) out[pi * 2 + p] = out[pi * 2 + (1 - p)]
             }
         }
-        return Array(24) { out[it] ?: return null }
+        val committed = occThresholdFor(maxEmpty, minOccupied)
+        return Calibration(Array(24) { out[it] ?: return null }, committed, flipped)
+    }
+
+    /** The bar this skin needs, with a margin above its grain. Nothing is applied until a set passes. */
+    private fun occThresholdFor(maxEmpty: Float, minOccupied: Float): Float {
+        if (minOccupied <= maxEmpty) return OCC_THRESHOLD
+        val mid = (maxEmpty + minOccupied) / 2f
+        val margin = maxEmpty * 1.3f
+        return if (margin in (maxEmpty + 1f)..(minOccupied * 0.9f)) margin else mid
+    }
+
+    private fun signedBrightness(pixels: IntArray, w: Int, h: Int, rect: Rect, r: Int, c: Int): Float {
+        val v = descriptor(pixels, w, h, rect, r, c) ?: return 0f
+        var sum = 0f
+        for (f in v.v) sum += f
+        return sum
     }
 
     /**
@@ -285,7 +312,7 @@ object BoardReader {
      * start-position structure find it: the board is full width, so sq = w/8, and the top is somewhere
      * in the upper third. Returns the rect and the templates together.
      */
-    fun calibrateScan(pixels: IntArray, w: Int, h: Int): Pair<Rect, Array<FloatArray>>? {
+    fun calibrateScan(pixels: IntArray, w: Int, h: Int): Pair<Rect, Calibration>? {
         val sq = w / 8f
         val from = (h * 0.20f).toInt()
         val to = (h * 0.42f).toInt()
