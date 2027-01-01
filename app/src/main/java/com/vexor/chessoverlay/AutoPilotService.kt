@@ -97,17 +97,18 @@ class AutoPilotService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        loadPrefs()
         createChannel()
         addKeepScreenOn()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NID, notif("VEXOR auto pilot running"))
+        // the side is derived from the board at anchor time; the extra is only a debug override
         val side = intent?.getStringExtra("side")
-        if (side != null) myWhite = side != "black"
-        viewFlipped = !myWhite
+        if (side != null) { myWhite = side != "black"; viewFlipped = !myWhite }
         val mt = intent?.getIntExtra("movetime", 0) ?: 0
-        if (mt > 0) moveTimeMs = mt.toLong()
+        if (mt > 0) { moveTimeMs = mt.toLong(); savePrefs() }
         if (!running) {
             running = true
             scope.launch { watchdog() }
@@ -301,10 +302,46 @@ class AutoPilotService : Service() {
         return null
     }
 
+    /**
+     * The side follows from the screen: chess.com draws our own pieces at the bottom, so the
+     * two rows nearest the player (indices 48..63 in screen order) say whose side we are on.
+     * A start position decides it exactly; anything else uses the majority of the near rows.
+     */
+    private fun deriveSideFromBoard(raw: String): Boolean {
+        if (raw == START_BOARD) return true
+        if (raw == START_BOARD.reversed()) return false
+        var white = 0
+        var black = 0
+        for (i in 48 until 64) {
+            val c = raw.getOrElse(i) { '.' }
+            if (c.isUpperCase()) white++ else if (c != '.') black++
+        }
+        if (white == black) return myWhite
+        return white > black
+    }
+
     /** First read of the session: the only time a position is taken on trust. */
-    private fun anchorFrom(read: String) {
-        resyncFrom(read, myWhite)
+    private fun anchorFrom(raw: String) {
+        val derived = deriveSideFromBoard(raw)
+        if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
+        myWhite = derived
+        viewFlipped = !myWhite
+        savePrefs()
+        val b = if (viewFlipped) raw.reversed() else raw
+        resyncFrom(b, myWhite)
         logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
+    }
+
+    private fun prefs() = getSharedPreferences("vexor", MODE_PRIVATE)
+    private fun savePrefs() {
+        try { prefs().edit().putBoolean("myWhite", myWhite).putLong("moveTime", moveTimeMs).apply() } catch (_: Exception) {}
+    }
+    private fun loadPrefs() {
+        try {
+            val p = prefs()
+            if (p.contains("moveTime")) moveTimeMs = p.getLong("moveTime", moveTimeMs)
+            if (p.contains("myWhite")) { myWhite = p.getBoolean("myWhite", myWhite); viewFlipped = !myWhite }
+        } catch (_: Exception) {}
     }
 
     /** Promotion choices come from the accessibility tree; the strip falls back to the file geometry. */
@@ -424,7 +461,7 @@ class AutoPilotService : Service() {
                 val expected = boardStr(state)
                 if (firstRead) {
                     firstRead = false
-                    anchorFrom(board)
+                    anchorFrom(rd.board)
                     delay(300)
                     continue
                 }
@@ -454,7 +491,7 @@ class AutoPilotService : Service() {
                                 logLine("RE-ANCHOR reachable in two plies: fen=" + ChessEngine.toFen(state))
                             } else {
                                 logLine("RE-ANCHOR not reachable: was " + expected + " now " + board)
-                                anchorFrom(board)
+                                anchorFrom(rd.board)
                             }
                             desync = 0
                             delay(400)
@@ -491,7 +528,7 @@ class AutoPilotService : Service() {
                         logLine("readable board after an unknown result - resuming")
                         gameOver = false
                         resultWritten = false
-                        anchorFrom(board)
+                        anchorFrom(rd.board)
                         delay(300)
                         continue
                     }
@@ -536,7 +573,7 @@ class AutoPilotService : Service() {
                                 break
                             }
                             logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
-                            anchorFrom(board)
+                            anchorFrom(rd.board)
                             stuckSame = 0
                             delay(1200)
                             continue
