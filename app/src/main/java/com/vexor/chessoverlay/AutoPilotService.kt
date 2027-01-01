@@ -82,6 +82,7 @@ class AutoPilotService : Service() {
     private var lastShotSave = 0L
     // true only when the frame being played came out of the model, not the template reader
     @Volatile private var frameFromModel = false
+    private var loggedGeom = false
     // writing full-screen captures to app storage is opt-in, never on by default
     private var dumpCapture = false
     // guide mode reads and thinks but never taps: the same pilot, with its hands off
@@ -555,6 +556,13 @@ class AutoPilotService : Service() {
                     if (sc != null && sc.inView >= 0.5f && plausibleBoard(sc.board)) {
                         onnxScan = sc
                         rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
+                        if (!loggedGeom) {
+                            loggedGeom = true
+                            val dm = resources.displayMetrics
+                            logLine("geometry: frame=" + bmpW + "x" + bmpH + " display=" + dm.widthPixels + "x" + dm.heightPixels +
+                                " rect=(" + sc.corners[0].toInt() + "," + sc.corners[1].toInt() + ") sq=" + sc.square.toInt() +
+                                " in_view=" + sc.inView)
+                        }
                         screenWhiteAtBottom = sc.whiteAtBottom
                         if (sc.agreement < minAgreement) minAgreement = sc.agreement
                         // the side is decided once per game and only an exact start position may set
@@ -921,6 +929,12 @@ class AutoPilotService : Service() {
                                 break
                             }
                             logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
+                            try {
+                                val ok = java.io.FileOutputStream(java.io.File(filesDir, "stuck.png")).use { out ->
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                                }
+                                logLine(if (ok) "stuck frame saved to files/stuck.png (" + bmp.width + "x" + bmp.height + ")" else "stuck frame could not be encoded")
+                            } catch (t: Throwable) { logLine("could not save the stuck frame: " + t.message) }
                             anchorFrom(rd.board, onnxScan != null)
                             stuckSame = 0
                             delay(1200)
@@ -1208,6 +1222,9 @@ class AutoPilotService : Service() {
         val stc = if (screenWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
         lastMove = uci
+        logLine("tap " + uci + " from=(" + r.cx(sfc).toInt() + "," + r.cy(sfr).toInt() + ") to=(" +
+            r.cx(stc).toInt() + "," + r.cy(str).toInt() + ") rect=(" + r.x0.toInt() + "," + r.y0.toInt() + ") sq=" + r.sq.toInt() +
+            " white_bottom=" + screenWhite)
         if (guideOnly) {
             logLine("GUIDE " + uci + " (best move, not tapped)")
             return
