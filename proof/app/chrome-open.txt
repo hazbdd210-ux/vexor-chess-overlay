@@ -1,1 +1,0 @@
-Starting: Intent { act=android.intent.action.VIEW dat=https://www.chess.com/... pkg=com.android.chrome }
