@@ -2,20 +2,21 @@ Linux runnervmtxfie 7.0.0-1024-azure #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 
 
 4
                total        used        free      shared  buff/cache   available
-Mem:           15983        3643        9157          48        3565       12339
+Mem:           15983        2864        9915          48        3587       13118
 Swap:           3071           0        3071
-Filesystem       Size  Used Avail Use% Mounted on
-/dev/root        145G   48G   97G  33% /
-tmpfs            7.9G     0  7.9G   0% /dev/shm
-tmpfs            3.2G 1020K  3.2G   1% /run
-none             1.0M     0  1.0M   0% /run/credentials/systemd-journald.service
-none             1.0M     0  1.0M   0% /run/credentials/systemd-resolved.service
-/dev/nvme0n1p13  989M   84M  838M  10% /boot
-/dev/nvme0n1p15  105M  6.3M   99M   7% /boot/efi
-none             1.0M     0  1.0M   0% /run/credentials/systemd-networkd.service
-tmpfs            1.6G  8.0K  1.6G   1% /run/user/1001
-none             1.0M     0  1.0M   0% /run/credentials/serial-getty@ttyS0.service
-none             1.0M     0  1.0M   0% /run/credentials/getty@tty1.service
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       145G   48G   97G  34% /
+tmpfs           7.9G     0  7.9G   0% /dev/shm
+tmpfs           3.2G  1.0M  3.2G   1% /run
+efivarfs        128M   32K  128M   1% /sys/firmware/efi/efivars
+none            1.0M     0  1.0M   0% /run/credentials/systemd-journald.service
+/dev/sda13      989M   84M  838M  10% /boot
+/dev/sda15      105M  6.3M   99M   7% /boot/efi
+none            1.0M     0  1.0M   0% /run/credentials/systemd-networkd.service
+tmpfs           1.6G  8.0K  1.6G   1% /run/user/1001
+none            1.0M     0  1.0M   0% /run/credentials/getty@tty1.service
+none            1.0M     0  1.0M   0% /run/credentials/serial-getty@ttyS0.service
+none            1.0M     0  1.0M   0% /run/credentials/systemd-resolved.service
 ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
 ANDROID_HOME=/usr/local/lib/android/sdk
 SYSTEM_IMAGE=system-images;android-30;google_apis;x86_64
