@@ -35,6 +35,8 @@ class AutoPilotService : Service() {
         @Volatile var running = false
         @Volatile var myWhite = true
         @Volatile var moveTimeMs = 1200L
+        /** The last move the pilot put on the board, for anything that wants to show it is alive. */
+        @Volatile var lastMove: String = ""
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1202,6 +1204,7 @@ class AutoPilotService : Service() {
         val str = if (screenWhite) tr else 7 - tr
         val stc = if (screenWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
+        lastMove = uci
         acc.tapMove(r.cx(sfc), r.cy(sfr), r.cx(stc), r.cy(str), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
         delay(500)
         if (uci.length > 4) {

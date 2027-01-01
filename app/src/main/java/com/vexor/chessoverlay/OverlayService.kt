@@ -73,6 +73,8 @@ class OverlayService : Service() {
     private var bestTv: TextView? = null
     private var evalTv: TextView? = null
     private var lineTv: TextView? = null
+    private var tickRef: Handler? = null
+    private var tickRunnable: Runnable? = null
     private var historyTv: TextView? = null
     private var boardView: BoardView? = null
     private var spSide: Spinner? = null
@@ -376,6 +378,29 @@ class OverlayService : Service() {
             toast(if (wasPilot) "Pilot stopped" else "Stopped")
             updateUi()
         }
+
+        // while the pilot is playing, three empty fields read as a broken app: show one line
+        // that carries the last move instead, so the panel proves the pilot is alive
+        val tickHandler = Handler(Looper.getMainLooper())
+        val tick = object : Runnable {
+            override fun run() {
+                try {
+                    val pilot = AutoPilotService.running
+                    val gone = if (pilot) View.GONE else View.VISIBLE
+                    bestTv?.visibility = gone
+                    evalTv?.visibility = gone
+                    lineTv?.visibility = gone
+                    if (pilot) {
+                        val m = AutoPilotService.lastMove
+                        statusTv?.text = "AUTO: pilot running - last move: " + (if (m.isEmpty()) "waiting for the first one" else m)
+                    }
+                } catch (_: Throwable) {}
+                tickHandler.postDelayed(this, 1500)
+            }
+        }
+        tickHandler.postDelayed(tick, 1500)
+        tickRunnable = tick
+        tickRef = tickHandler
 
         // default mode guide (simple). The loop is NOT started automatically:
         // AutoPilotService owns capture and play, and a second capture loop with its own
@@ -735,6 +760,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        try { tickRunnable?.let { tickRef?.removeCallbacks(it) } } catch (_: Exception) {}
         super.onDestroy()
         calcJob?.cancel()
         loopJob?.cancel()
