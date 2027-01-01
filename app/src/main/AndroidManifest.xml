@@ -39,10 +39,13 @@
                 android:value="Chess move overlay helper that draws a user-controlled floating panel over other apps" />
         </service>
 
+        <!-- exported: adb (uid 2000) cannot start a non-exported service, which is how the
+             pilot is started on the phone. The START_PILOT action guard in onStartCommand is
+             what keeps anything else from bringing it up. -->
         <service
             android:name=".AutoPilotService"
             android:enabled="true"
-            android:exported="false"
+            android:exported="true"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

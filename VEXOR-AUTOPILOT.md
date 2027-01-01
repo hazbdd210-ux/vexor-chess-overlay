@@ -14,7 +14,8 @@ Status: built and validated on real screenshots; not yet installed on the phone.
   board to confirm -> detect the opponent's reply by matching one legal move -> repeat.
   Also: board rectangle auto-detection with a fallback, desync resync, turn-flip recovery,
   promotion tap, all logged under tag `VEXOR`.
-- Manifest: AutoPilotService registered, not exported, foreground service type specialUse.
+- Manifest: AutoPilotService registered, exported (adb cannot start a non-exported
+  service, and adb is how it is started on the phone), foreground service type specialUse.
   It runs only when the start intent carries `com.vexor.chessoverlay.START_PILOT`; any other
   start is refused and logged, and it never restarts itself.
 
