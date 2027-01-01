@@ -155,7 +155,7 @@ class AutoPilotService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NID, notif("VEXOR auto pilot running"))
         // nothing starts the pilot by itself: not a reboot, not a sticky restart, not another app
-        // reaching this exported service. Only an explicit START request runs a game.
+        // reaching this service. Only an explicit START request runs a game.
         if (intent?.action != ACTION_START) {
             logLine("pilot start refused: no " + ACTION_START + " action")
             try { stopForeground(true) } catch (_: Throwable) {}
