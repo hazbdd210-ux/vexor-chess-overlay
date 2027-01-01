@@ -74,6 +74,7 @@ class AutoPilotService : Service() {
     private var dialogHandled = false
     private var screenWhiteAtBottom = true
     private var minAgreement = 1f
+    private var badBoards = 0
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     /**
@@ -498,7 +499,10 @@ class AutoPilotService : Service() {
                 if (onnxReady) {
                     val sc = OnnxBoardReader.scan(bmp)
                     if (sc != null && sc.inView >= 0.5f && !plausibleBoard(sc.board)) {
-                        Log.w(TAG, "onnx: implausible board refused (" + sc.board + ")")
+                        badBoards++
+                        if (badBoards == 1 || badBoards % 25 == 0) {
+                            logLine("onnx: implausible board refused (" + badBoards + " so far): " + sc.board)
+                        }
                     }
                     if (sc != null && sc.inView >= 0.5f && plausibleBoard(sc.board)) {
                         onnxScan = sc
@@ -664,10 +668,10 @@ class AutoPilotService : Service() {
                         lastRectDetect = 0L
                         logLine("re-detecting the board rect after $nullCount unreadable reads")
                     }
-                    if (System.currentTimeMillis() - nullSince > 20000 && pendingMove == null && !resultWritten) {
-                        writeResult("UNKNOWN", "board unreadable for 20s")
-                        gameOverBoard = ""
-                        gameOver = true
+                    if (System.currentTimeMillis() - nullSince > 20000 && pendingMove == null) {
+                        logLine("board unreadable for 20s - still waiting, no result written")
+                        setNotif("waiting: the board has not been readable for 20s")
+                        nullSince = System.currentTimeMillis()
                     }
                     Log.w(TAG, "read returned null ($nullCount)")
                     delay(600)
@@ -706,6 +710,37 @@ class AutoPilotService : Service() {
                     firstRead = false
                     anchorFrom(rd.board, onnxScan != null)
                     delay(300)
+                    continue
+                }
+
+                // the picker garbles the read the moment the from-to tap lands: choose the piece
+                // here, before those reads are allowed to look like a desync
+                if (promoPending && promoTries >= 5) {
+                    // five tries and the piece never appeared: this is the stuck path, not a new move
+                    stuckTotal++
+                    logLine("promotion: gave up after five tries (stuck " + stuckTotal + "/3)")
+                    promoPending = false
+                    promoTries = 0
+                    pendingMove = null
+                    if (stuckTotal >= 3) {
+                        logLine("STUCK: the board never accepted the promotion at " + ChessEngine.toFen(state))
+                        setNotif("stuck: the promotion never landed, pilot stopped")
+                        writeResult("STUCK", "promotion never accepted")
+                        running = false
+                        break
+                    }
+                    rect = null
+                    lastRectDetect = 0L
+                    delay(800)
+                    continue
+                }
+                if (promoPending && pendingMove != null && promoTries < 5 &&
+                    System.currentTimeMillis() - pendingTs > 600) {
+                    promoTries++
+                    logLine("promotion pending - choosing the queen (try " + promoTries + ")")
+                    tapPromotion(acc)
+                    pendingTs = System.currentTimeMillis()
+                    delay(900)
                     continue
                 }
 
@@ -794,23 +829,6 @@ class AutoPilotService : Service() {
 
                 if (pendingMove != null) {
                     val age = System.currentTimeMillis() - pendingTs
-                    // the picker is up until a proof shows the promoted move: tap it again, slot 0 first
-                    if (promoPending && age > 1500) {
-                        if (promoTries < 5) {
-                            promoTries++
-                            logLine("promotion pending - choosing the queen (try " + promoTries + ")")
-                            tapPromotion(acc)
-                            pendingTs = System.currentTimeMillis()
-                            delay(900)
-                            continue
-                        }
-                        logLine("promotion: gave up after five tries, dropping the move")
-                        promoPending = false
-                        promoTries = 0
-                        pendingMove = null
-                        delay(600)
-                        continue
-                    }
                     if (age > 3000 && retaps < 2 && !promoPending) {
                         retaps++
                         logLine("tap unconfirmed after " + age + "ms, re-tapping " + pendingMove + " (retap " + retaps + "/2)")
@@ -866,11 +884,10 @@ class AutoPilotService : Service() {
                         // a start-game button in the tree is the proof
                         val btn = findButton(acc, ANY_START_RE)
                         if (btn != null) {
-                            logLine("game ended without mate (button \"" + btn.second + "\" in the tree) - result unknown")
-                            writeResult("UNKNOWN", "game ended, dialog: " + btn.second)
-                            gameOver = true
-                            delay(300)
-                            continue
+                            // a start-game button means the game is over, but the wording is the only
+                            // thing that can give a verdict: let the dialog handler decide
+                            logLine("idle with a start button in the tree (\"" + btn.second + "\") - asking the dialog handler")
+                            if (handleResultDialog(acc)) { delay(2500); continue }
                         }
                         idleSince = System.currentTimeMillis()
                     }
@@ -945,6 +962,8 @@ class AutoPilotService : Service() {
         promoFromBoard = ""
         state = ChessEngine.startPos()
         state.whiteToMove = true
+        promoPending = false
+        promoTries = 0
         movesSoFar.clear()
         posCounts.clear()
         stuckSame = 0
@@ -967,7 +986,9 @@ class AutoPilotService : Service() {
 
     private val REMATCH_RE = Regex("(?i)^(rematch|play again|new game|next game|new bot|play bots?)$")
     private val ANY_START_RE = Regex("(?i)(rematch|play again|new game|new bot)")
-    private val REMATCH_ONLY_RE = Regex("(?i)^(rematch|play again)$")
+    // "play" and "continue" are deliberately absent: the home screen has a Play button and
+    // treating that as a result dialog would abandon a game that is still going
+    private val REMATCH_ONLY_RE = Regex("(?i)^(rematch|play again|new game|next game|new bot|play bots?)$")
 
     /** All visible text in the window tree, joined. Used to read the result dialog. */
     private fun treeText(acc: AutoTapService): String {
@@ -1060,6 +1081,8 @@ class AutoPilotService : Service() {
         val s = ChessEngine.State()
         for (i in 0 until 64) s.board[i] = read.getOrElse(i) { '.' }
         s.whiteToMove = turn
+        promoPending = false
+        promoTries = 0
         s.castleWK = s.board[60] == 'K' && s.board[63] == 'R'
         s.castleWQ = s.board[60] == 'K' && s.board[56] == 'R'
         s.castleBK = s.board[4] == 'k' && s.board[7] == 'r'
