@@ -113,7 +113,10 @@ object BoardReader {
         var emptyCount = 0
         for (r in 0 until 8) {
             for (c in 0 until 8) {
-                val v = descriptor(pixels, w, h, rect, r, c) ?: return null
+                val v = descriptor(pixels, w, h, rect, r, c) ?: run {
+                    android.util.Log.w("VEXOR", "descriptor null at r=" + r + " c=" + c + " rect=" + rect + " w=" + w + " h=" + h)
+                    return null
+                }
                 if (v.norm < OCC_THRESHOLD) {
                     sb.append('.')
                     emptyCount++
@@ -133,7 +136,10 @@ object BoardReader {
             }
         }
         val board = sb.toString()
-        if (!plausible(board)) return null
+        if (!plausible(board)) {
+            android.util.Log.w("VEXOR", "reject board: " + board + " K=" + board.count { it == 'K' } + " k=" + board.count { it == 'k' })
+            return null
+        }
         return Read(board, minScore, "empty=" + emptyCount + " minScore=" + (minScore * 100).toInt() / 100.0f)
     }
 

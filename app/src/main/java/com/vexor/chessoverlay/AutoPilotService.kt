@@ -47,6 +47,10 @@ class AutoPilotService : Service() {
     private var detectFails = 0
     private var lastForeignPkg: String? = null
     private var lastCapTs = 0L
+    private var promoPending = false
+    private var promoTries = 0
+    private var promoX = 0f
+    private var promoY = 0f
     private var gameOver = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -228,10 +232,22 @@ class AutoPilotService : Service() {
                 bmp.recycle()
                 val rd = BoardReader.read(px, w, h, rect!!)
                 if (rd == null) {
+                    if (promoPending && promoTries < 6) {
+                        // the promotion picker is covering the board: try each candidate slot
+                        val r3 = rect ?: BoardReader.Rect(0f, 715f, 135f)
+                        val offs = floatArrayOf(-0.5f, -1.0f, -1.5f, 0.6f, 1.0f, 1.5f)
+                        val o = offs[promoTries]
+                        promoTries++
+                        logLine("promo picker: tap candidate $promoTries offset=$o")
+                        acc.tap(promoX, promoY + r3.sq * o, 60L) { ok -> Log.i(TAG, "promo cand ok=$ok") }
+                        delay(900)
+                        continue
+                    }
                     Log.w(TAG, "read returned null")
                     delay(600)
                     continue
                 }
+                if (promoPending) { promoPending = false; promoTries = 0; logLine("promo picker closed") }
                 if (rd.board != lastBoard) {
                     lastBoard = rd.board
                     stable = 0
@@ -455,9 +471,12 @@ class AutoPilotService : Service() {
         delay(320)
         acc.tap(r.cx(tc), r.cy(tr), 60L) { ok -> Log.i(TAG, "tap $uci to ok=$ok") }
         if (uci.length > 4) {
-            delay(600)
-            Log.i(TAG, "PROMOTION $uci")
-            acc.tap(r.cx(tc), r.cy(tr) - r.sq * 1.1f, 60L) { ok -> Log.i(TAG, "promo tap ok=$ok") }
+            delay(700)
+            logLine("PROMOTION $uci - picker expected")
+            promoPending = true
+            promoTries = 0
+            promoX = r.cx(tc)
+            promoY = r.cy(tr)
         }
     }
 }
