@@ -18,10 +18,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: emulator-test-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
   APP_ID: com.vexor.chessoverlay
   MAIN_ACTIVITY: com.vexor.chessoverlay/.MainActivity
