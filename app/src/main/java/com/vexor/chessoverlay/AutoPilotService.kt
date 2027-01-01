@@ -349,7 +349,7 @@ class AutoPilotService : Service() {
         val derived = onnxSide ?: deriveSideFromBoard(raw)
         if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
         myWhite = derived
-        viewFlipped = onnxSide == null && !myWhite
+        viewFlipped = !onnxReady && !myWhite
         savePrefs()
         // the model hands back a board with White at the bottom already; only the template read needs turning
         val b = if (onnxSide == null && viewFlipped) raw.reversed() else raw
@@ -850,7 +850,7 @@ class AutoPilotService : Service() {
     /** Start of a new game: forget everything about the old one. */
     private fun resetForNewGame(rawBoard: String) {
         myWhite = onnxSide ?: deriveSideFromBoard(rawBoard)
-        viewFlipped = onnxSide == null && !myWhite
+        viewFlipped = !onnxReady && !myWhite
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
