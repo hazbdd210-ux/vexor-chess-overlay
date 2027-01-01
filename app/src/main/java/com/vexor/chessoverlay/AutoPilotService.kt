@@ -70,6 +70,36 @@ class AutoPilotService : Service() {
     private var onnxSide: Boolean? = null
     private var lowConf = 0
     private var readCount = 0
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+
+    /**
+     * The pilot has no foreground window of its own while chess.com is in front, so the
+     * keep-screen-on overlay is not enough: the display can still time out or be turned off
+     * and the board goes black. Hold the screen on for as long as the pilot runs.
+     */
+    private fun holdScreenOn() {
+        try {
+            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+            if (wakeLock == null) {
+                @Suppress("DEPRECATION")
+                wakeLock = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "vexor:pilot")
+                wakeLock?.setReferenceCounted(false)
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire()
+                logLine("screen wake lock held")
+            }
+        } catch (t: Throwable) { logLine("screen wake lock failed: " + t.message) }
+    }
+
+    private fun releaseScreenOn() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+                logLine("screen wake lock released")
+            }
+        } catch (t: Throwable) { logLine("screen wake lock release failed: " + t.message) }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -140,12 +170,14 @@ class AutoPilotService : Service() {
         if (mt > 0) { moveTimeMs = mt.toLong(); savePrefs() }
         if (!running) {
             running = true
+            holdScreenOn()
             scope.launch { watchdog() }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        releaseScreenOn()
         running = false
         try { scope.cancel() } catch (_: Exception) {}
         // the engine lock must never be taken on the main thread
