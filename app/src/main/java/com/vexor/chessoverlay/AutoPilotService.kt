@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -62,6 +63,8 @@ class AutoPilotService : Service() {
     private var lastStartTap = 0L
     private var bmpW = 1080
     private var bmpH = 2400
+    /** True when the board is drawn from Black's side, so every read has to be rotated. */
+    private var viewFlipped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,6 +104,7 @@ class AutoPilotService : Service() {
         startForeground(NID, notif("VEXOR auto pilot running"))
         val side = intent?.getStringExtra("side")
         if (side != null) myWhite = side != "black"
+        viewFlipped = !myWhite
         val mt = intent?.getIntExtra("movetime", 0) ?: 0
         if (mt > 0) moveTimeMs = mt.toLong()
         if (!running) {
@@ -112,7 +116,11 @@ class AutoPilotService : Service() {
 
     override fun onDestroy() {
         running = false
-        try { stockfish?.stop() } catch (_: Exception) {}
+        try { scope.cancel() } catch (_: Exception) {}
+        // the engine lock must never be taken on the main thread
+        val sf = stockfish
+        stockfish = null
+        Thread { try { sf?.stop() } catch (_: Exception) {} }.start()
         super.onDestroy()
     }
 
@@ -252,7 +260,17 @@ class AutoPilotService : Service() {
         val pending = pendingMove
         if (pending != null) {
             val ns = ChessEngine.applyUci(state, pending)
-            if (ns != null && boardStr(ns) == read) return Proof(ns, pending, true)
+            if (ns != null) {
+                if (boardStr(ns) == read) return Proof(ns, pending, true)
+                // the opponent answered before we looked: accept our move plus one legal reply
+                for (m in ChessEngine.legalMoves(ns)) {
+                    val two = ChessEngine.apply(ns, m)
+                    if (boardStr(two) == read) {
+                        logLine("proved two plies: " + pending + " then " + m.uci())
+                        return Proof(two, pending, true)
+                    }
+                }
+            }
         }
         val hits = ArrayList<ChessEngine.Move>()
         for (m in ChessEngine.legalMoves(state)) {
@@ -262,6 +280,22 @@ class AutoPilotService : Service() {
         if (hits.isEmpty()) return null
         val m = hits[0]
         return Proof(ChessEngine.apply(state, m), m.uci(), m.uci() == pending)
+    }
+
+    /** A position 1-2 plies from the confirmed one that matches the read, trying both parities. */
+    private fun reanchorFrom(read: String): ChessEngine.State? {
+        for (turn in booleanArrayOf(state.whiteToMove, !state.whiteToMove)) {
+            val base = state.copy(whiteToMove = turn)
+            for (m in ChessEngine.legalMoves(base)) {
+                val one = ChessEngine.apply(base, m)
+                if (boardStr(one) == read) return one
+                for (m2 in ChessEngine.legalMoves(one)) {
+                    val two = ChessEngine.apply(one, m2)
+                    if (boardStr(two) == read) return two
+                }
+            }
+        }
+        return null
     }
 
     /** First read of the session: the only time a position is taken on trust. */
@@ -294,7 +328,7 @@ class AutoPilotService : Service() {
         var stable = 0
         var desync = 0
         var lastRectDetect = 0L
-        while (currentCoroutineContext().isActive) {
+        while (currentCoroutineContext().isActive && running) {
             try {
                 val acc = AutoTapService.instance
                 if (acc == null) {
@@ -360,9 +394,11 @@ class AutoPilotService : Service() {
                     continue
                 }
                 nullSince = 0L; nullCount = 0
+                // chess.com draws the board from our own side, so a Black game reads 180-rotated
+                val board = if (viewFlipped) rd.board.reversed() else rd.board
                 if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }
-                if (rd.board != lastBoard) {
-                    lastBoard = rd.board
+                if (board != lastBoard) {
+                    lastBoard = board
                     stable = 0
                     delay(250)
                     continue
@@ -385,29 +421,38 @@ class AutoPilotService : Service() {
                 val expected = boardStr(state)
                 if (firstRead) {
                     firstRead = false
-                    anchorFrom(rd.board)
+                    anchorFrom(board)
                     delay(300)
                     continue
                 }
 
-                if (rd.board != expected) {
-                    if (isStartBoard(rd.board)) {
+                if (board != expected) {
+                    if (isStartBoard(board)) {
                         logLine("new game on the board (start position)")
-                        resetForNewGame(rd.board)
-                        lastBoard = rd.board
+                        resetForNewGame(board)
+                        lastBoard = board
                         delay(600)
                         continue
                     }
-                    val proof = proveMove(rd.board)
+                    val proof = proveMove(board)
                     if (proof == null) {
                         desync++
-                        Log.w(TAG, "UNPROVABLE read=${rd.board} expected=$expected ${rd.debug}")
+                        Log.w(TAG, "UNPROVABLE read=${board} expected=$expected ${rd.debug}")
                         // a refusal must never turn into an indefinite wait: re-detect, re-read, then re-anchor
                         rect = null
                         lastRectDetect = 0L
                         if (desync >= 8) {
-                            logLine("RE-ANCHOR after $desync refusals: was " + expected + " now " + rd.board)
-                            anchorFrom(rd.board)
+                            val re = reanchorFrom(board)
+                            if (re != null) {
+                                state = re
+                                pendingMove = null
+                                retaps = 0
+                                stuckSame = 0
+                                logLine("RE-ANCHOR reachable in two plies: fen=" + ChessEngine.toFen(state))
+                            } else {
+                                logLine("RE-ANCHOR not reachable: was " + expected + " now " + board)
+                                anchorFrom(board)
+                            }
                             desync = 0
                             delay(400)
                             continue
@@ -436,13 +481,14 @@ class AutoPilotService : Service() {
                 }
 
                 // the read equals the confirmed position
+                desync = 0
                 if (gameOver) {
                     if (gameOverBoard.isEmpty()) {
                         // the result was unknown, not a finished game: a readable board means play on
                         logLine("readable board after an unknown result - resuming")
                         gameOver = false
                         resultWritten = false
-                        anchorFrom(rd.board)
+                        anchorFrom(board)
                         delay(300)
                         continue
                     }
@@ -487,7 +533,7 @@ class AutoPilotService : Service() {
                                 break
                             }
                             logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
-                            anchorFrom(rd.board)
+                            anchorFrom(board)
                             stuckSame = 0
                             delay(1200)
                             continue
@@ -506,12 +552,7 @@ class AutoPilotService : Service() {
                         pendingMove = uci
                         pendingTs = System.currentTimeMillis()
                         retaps = 0
-                        val ns = ChessEngine.applyUci(state, uci)
-                        if (ns != null && ChessEngine.isMate(ns)) {
-                            state = ns
-                            writeResult("WIN", "mate")
-                            gameOver = true
-                        }
+                        // the result is written only when the proof path confirms the move
                     } else delay(700)
                 } else {
                     if (System.currentTimeMillis() - idleSince > 30000) {
@@ -574,6 +615,7 @@ class AutoPilotService : Service() {
     /** Start of a new game: forget everything about the old one. */
     private fun resetForNewGame(board: String) {
         myWhite = board == START_BOARD
+        viewFlipped = board != START_BOARD
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
@@ -667,9 +709,9 @@ class AutoPilotService : Service() {
         if (from < 0 || to < 0) { Log.e(TAG, "bad uci $uci"); return }
         val fr = from / 8; val fc = from % 8
         val tr = to / 8; val tc = to % 8
-        acc.tap(r.cx(fc), r.cy(fr), 60L) { ok -> Log.i(TAG, "tap $uci from ok=$ok") }
-        delay(320)
-        acc.tap(r.cx(tc), r.cy(tr), 60L) { ok -> Log.i(TAG, "tap $uci to ok=$ok") }
+        // chain the destination tap in the from-tap's completion so the two never race
+        acc.tapMove(r.cx(fc), r.cy(fr), r.cx(tc), r.cy(tr), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
+        delay(500)
         if (uci.length > 4) {
             delay(700)
             logLine("PROMOTION $uci - picker expected")
