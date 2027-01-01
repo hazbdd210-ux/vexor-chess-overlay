@@ -538,7 +538,8 @@ class AutoPilotService : Service() {
                 if (board != expected) {
                     if (isStartBoard(board)) {
                         logLine("new game on the board (start position)")
-                        resetForNewGame(board)
+                        // the raw read decides the side: the normalised board is already un-rotated
+                        resetForNewGame(rd.board)
                         lastBoard = board
                         delay(600)
                         continue
@@ -731,9 +732,9 @@ class AutoPilotService : Service() {
     private fun isStartBoard(b: String): Boolean = b == START_BOARD || b == START_BOARD.reversed()
 
     /** Start of a new game: forget everything about the old one. */
-    private fun resetForNewGame(board: String) {
-        myWhite = board == START_BOARD
-        viewFlipped = board != START_BOARD
+    private fun resetForNewGame(rawBoard: String) {
+        myWhite = deriveSideFromBoard(rawBoard)
+        viewFlipped = !myWhite
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
@@ -751,7 +752,7 @@ class AutoPilotService : Service() {
         gameOverBoard = ""
         promoPending = false
         promoTries = 0
-        desyncLast = board
+        desyncLast = rawBoard
     }
 
     private var desyncLast = ""
