@@ -421,14 +421,12 @@ class AutoPilotService : Service() {
                 val rd = BoardReader.read(px, w, h, rect!!)
                 if (rd == null) {
                     // an unknown board skin: if this is the start position, learn its pieces right here
-                    if (nullCount % 3 == 0) {
-                        val cal = BoardReader.calibrate(px, w, h, rect!!)
-                        if (cal != null) {
-                            BoardReader.setLearned(cal)
-                            logLine("CALIBRATED templates from the start position on this skin")
-                            delay(300)
-                            continue
-                        }
+                    val cal = BoardReader.calibrate(px, w, h, rect!!)
+                    if (cal != null) {
+                        BoardReader.setLearned(cal)
+                        logLine("CALIBRATED templates from the start position on this skin")
+                        delay(300)
+                        continue
                     }
                     if (promoPending && promoTries < 5) {
                         promoTries++
@@ -730,8 +728,10 @@ class AutoPilotService : Service() {
     /** True when the result dialog was found and handled (verdict written, next game pressed). */
     private fun handleResultDialog(acc: AutoTapService): Boolean {
         // prefer Rematch: it replays the same game immediately, while "New Bot" opens a setup screen
-        val dlg = findButton(acc, REMATCH_ONLY_RE) ?: findButton(acc, ANY_START_RE) ?: return false
+        val rematch = findButton(acc, REMATCH_ONLY_RE)
         val verdict = dialogVerdict(acc)
+        // a button alone is not a result: the aborted-game and setup screens also have one
+        val dlg = rematch ?: (if (verdict != "UNKNOWN") findButton(acc, ANY_START_RE) else null) ?: return false
         if (!resultWritten) {
             logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
             writeResult(verdict, "result dialog: " + dlg.second)
