@@ -62,6 +62,7 @@ object OnnxBoardReader {
     }
 
     /** The whole thing: corners, crop, four reads, average. */
+    @Synchronized
     fun scan(bmp: Bitmap): Scan? {
         val e = env ?: return null
         val fs = finder ?: return null

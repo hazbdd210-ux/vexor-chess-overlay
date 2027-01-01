@@ -70,6 +70,10 @@ class AutoPilotService : Service() {
     private var onnxSide: Boolean? = null
     private var lowConf = 0
     private var readCount = 0
+    private var promoFromBoard = ""
+    private var dialogHandled = false
+    private var screenWhiteAtBottom = true
+    private var minAgreement = 1f
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     /**
@@ -381,7 +385,7 @@ class AutoPilotService : Service() {
         val derived = onnxSide ?: deriveSideFromBoard(raw)
         if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
         myWhite = derived
-        viewFlipped = !onnxReady && !myWhite
+        viewFlipped = !myWhite
         savePrefs()
         // the model hands back a board with White at the bottom already; only the template read needs turning
         val b = if (onnxSide == null && viewFlipped) raw.reversed() else raw
@@ -486,7 +490,8 @@ class AutoPilotService : Service() {
                     if (sc != null && sc.inView >= 0.5f) {
                         onnxScan = sc
                         rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
-                        viewFlipped = false
+                        screenWhiteAtBottom = sc.whiteAtBottom
+                        if (sc.agreement < minAgreement) minAgreement = sc.agreement
                         // the side is decided once per game and only an exact start position may set
                         // it: the model's side-at-the-bottom is its least reliable output, and a
                         // mid-game flip would have the pilot playing the opponent's moves
@@ -583,16 +588,23 @@ class AutoPilotService : Service() {
                     bmp.recycle()
                     rd = BoardReader.read(px, w, h, rect!!)
                 }
+                // a result dialog covers the board, which is exactly when the confidence gate
+                // refuses a read: poll the tree first, it costs nothing and it is the only thing
+                // that can see a finished game
+                if (onnxScan != null) {
+                    readCount++
+                    if (readCount % 5 == 0 && handleResultDialog(acc)) { delay(2500); continue }
+                }
                 // every tap is gated on how sure the reader is about every square
                 if (onnxScan != null && rd != null && (rd.minScore < 0.80f || onnxScan.agreement < 0.85f) && !promoPending) {
                     lowConf++
                     Log.w(TAG, "onnx doubtful read conf=" + rd.minScore + " agreement=" + onnxScan.agreement + " (" + lowConf + ") board=" + rd.board)
                     if (lowConf >= 10) {
-                        logLine("onnx: ten doubtful reads in a row, giving up on this game (" + rd.board + ")")
+                        logLine("onnx: ten doubtful reads in a row - stopping the pilot (" + rd.board + ")")
+                        setNotif("stopped: the reader could not agree with itself")
                         writeResult("UNKNOWN", "onnx low confidence")
-                        gameOverBoard = ""
-                        gameOver = true
-                        lowConf = 0
+                        running = false
+                        break
                     }
                     delay(400)
                     continue
@@ -651,13 +663,9 @@ class AutoPilotService : Service() {
                     continue
                 }
                 nullSince = 0L; nullCount = 0
-                if (onnxScan != null) {
-                    readCount++
-                    if (readCount % 5 == 0 && handleResultDialog(acc)) { delay(2500); continue }
-                }
                 // chess.com draws the board from our own side, so a Black game reads 180-rotated
                 val board = if (onnxScan == null && viewFlipped) rd.board.reversed() else rd.board
-                if (promoPending && board == lastBoard && promoTries < 5) {
+                if (promoPending && board == promoFromBoard && promoTries < 5) {
                     promoTries++
                     logLine("promotion pending on the board - choosing the queen (try " + promoTries + ")")
                     tapPromotion(acc)
@@ -698,7 +706,7 @@ class AutoPilotService : Service() {
                     if (isStartBoard(board)) {
                         logLine("new game on the board (start position)")
                         // the raw read decides the side: the normalised board is already un-rotated
-                        resetForNewGame(rd.board)
+                        resetForNewGame(rd.board, onnxScan != null)
                         lastBoard = board
                         delay(600)
                         continue
@@ -753,7 +761,7 @@ class AutoPilotService : Service() {
                 // the read equals the confirmed position
                 desync = 0
                 if (gameOver) {
-                    if (gameOverBoard.isEmpty()) {
+                    if (gameOverBoard.isEmpty() && !dialogHandled) {
                         // the result was unknown, not a finished game: a readable board means play on
                         logLine("readable board after an unknown result - resuming")
                         gameOver = false
@@ -822,6 +830,9 @@ class AutoPilotService : Service() {
                         pendingMove = uci
                         pendingTs = System.currentTimeMillis()
                         retaps = 0
+                        // the picker leaves the board reading the position BEFORE the move, so that
+                        // is what the promotion tap has to compare against
+                        if (promoPending) promoFromBoard = board
                         // the result is written only when the proof path confirms the move
                     } else delay(700)
                 } else {
@@ -891,9 +902,14 @@ class AutoPilotService : Service() {
     private fun isStartBoard(b: String): Boolean = b == START_BOARD || b == START_BOARD.reversed()
 
     /** Start of a new game: forget everything about the old one. */
-    private fun resetForNewGame(rawBoard: String) {
-        myWhite = onnxSide ?: deriveSideFromBoard(rawBoard)
-        viewFlipped = !onnxReady && !myWhite
+    private fun resetForNewGame(rawBoard: String, fromModel: Boolean) {
+        myWhite = if (fromModel) (onnxSide ?: deriveSideFromBoard(rawBoard)) else deriveSideFromBoard(rawBoard)
+        viewFlipped = !myWhite
+        if (minAgreement < 1f) logLine("lowest four-way agreement this game: " + minAgreement)
+        minAgreement = 1f
+        dialogHandled = false
+        readCount = 0
+        promoFromBoard = ""
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
@@ -955,6 +971,9 @@ class AutoPilotService : Service() {
         }
         gameOver = true
         gameOverBoard = ""
+        dialogHandled = true
+        // the side belongs to the game that just ended: the next one decides its own
+        onnxSide = null
         if (System.currentTimeMillis() - lastStartTap > 9000) {
             lastStartTap = System.currentTimeMillis()
             logLine("pressing \"" + dlg.second + "\" to start the next game")
@@ -1052,10 +1071,11 @@ class AutoPilotService : Service() {
         val tr = to / 8; val tc = to % 8
         // our board is normalised White at the bottom; when the game is drawn from Black's side
         // every square sits half a turn away on the screen
-        val sfr = if (myWhite) fr else 7 - fr
-        val sfc = if (myWhite) fc else 7 - fc
-        val str = if (myWhite) tr else 7 - tr
-        val stc = if (myWhite) tc else 7 - tc
+        val screenWhite = if (onnxReady) screenWhiteAtBottom else myWhite
+        val sfr = if (screenWhite) fr else 7 - fr
+        val sfc = if (screenWhite) fc else 7 - fc
+        val str = if (screenWhite) tr else 7 - tr
+        val stc = if (screenWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
         acc.tapMove(r.cx(sfc), r.cy(sfr), r.cx(stc), r.cy(str), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
         delay(500)
