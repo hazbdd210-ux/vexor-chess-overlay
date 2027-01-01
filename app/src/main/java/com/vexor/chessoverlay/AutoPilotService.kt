@@ -401,12 +401,18 @@ class AutoPilotService : Service() {
                     if (proof == null) {
                         desync++
                         Log.w(TAG, "UNPROVABLE read=${rd.board} expected=$expected ${rd.debug}")
-                        if (desync % 6 == 0) {
-                            rect = null
-                            lastRectDetect = 0L
-                            logLine("unprovable board x$desync - re-detecting the rect, not acting")
+                        // a refusal must never turn into an indefinite wait: re-detect, re-read, then re-anchor
+                        rect = null
+                        lastRectDetect = 0L
+                        if (desync >= 8) {
+                            logLine("RE-ANCHOR after $desync refusals: was " + expected + " now " + rd.board)
+                            anchorFrom(rd.board)
+                            desync = 0
+                            delay(400)
+                            continue
                         }
-                        delay(700)
+                        logLine("unprovable board x$desync - re-detecting the rect and re-reading")
+                        delay(500)
                         continue
                     }
                     desync = 0
