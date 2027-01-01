@@ -517,6 +517,16 @@ class AutoPilotService : Service() {
                     if (System.currentTimeMillis() - idleSince > 30000) {
                         logLine("IDLE30 fen=${ChessEngine.toFen(state)} moves=$movesPlayed")
                         setNotif("idle: waiting for the opponent after $movesPlayed moves")
+                        // the game may have ended without a mate on the board (resign, timeout, draw):
+                        // a start-game button in the tree is the proof
+                        val btn = findButton(acc, ANY_START_RE)
+                        if (btn != null) {
+                            logLine("game ended without mate (button \"" + btn.second + "\" in the tree) - result unknown")
+                            writeResult("UNKNOWN", "game ended, dialog: " + btn.second)
+                            gameOver = true
+                            delay(300)
+                            continue
+                        }
                         idleSince = System.currentTimeMillis()
                     }
                     delay(400)
