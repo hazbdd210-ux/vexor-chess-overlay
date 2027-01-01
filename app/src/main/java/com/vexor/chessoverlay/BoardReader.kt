@@ -22,6 +22,9 @@ object BoardReader {
     private const val INSET = 0.84
     private const val B = 3
     private const val OCC_THRESHOLD = 900.0f
+    /** Occupancy threshold for the current skin; a textured skin needs a higher bar than a flat one. */
+    @Volatile
+    private var occThreshold = OCC_THRESHOLD
     const val PIECES = "PNBRQKpnbrqk"
     /** A piece square must match a template at least this well, or the whole read is rejected. */
     private const val MIN_PIECE_SCORE = 0.60f
@@ -150,7 +153,7 @@ object BoardReader {
                     android.util.Log.w("VEXOR", "descriptor null at r=" + r + " c=" + c + " rect=" + rect + " w=" + w + " h=" + h)
                     return null
                 }
-                if (v.norm < OCC_THRESHOLD) {
+                if (v.norm < occThreshold) {
                     sb.append('.')
                     emptyCount++
                     continue
@@ -208,6 +211,14 @@ object BoardReader {
         val sorted = norms.sortedArrayDescending()
         if (sorted[31] < sorted[32] * 1.15f) return null
         val thr = (sorted[31] + sorted[32]) / 2f
+        // remember where this skin separates empty from occupied, so reads use the same bar
+        var maxEmpty = 0f
+        var minOccupied = Float.MAX_VALUE
+        for (i in 0 until 64) {
+            if (START[i] == '.') { if (norms[i] > maxEmpty) maxEmpty = norms[i] }
+            else if (norms[i] < minOccupied) minOccupied = norms[i]
+        }
+        if (minOccupied > maxEmpty) occThreshold = (maxEmpty + minOccupied) / 2f
         val out = arrayOfNulls<FloatArray>(24)
         for (i in 0 until 64) {
             val occupied = norms[i] >= thr
