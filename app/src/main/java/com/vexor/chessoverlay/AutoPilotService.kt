@@ -66,6 +66,8 @@ class AutoPilotService : Service() {
     private var bmpH = 2400
     /** True when the board is drawn from Black's side, so every read has to be rotated. */
     private var viewFlipped = false
+    private var onnxReady = false
+    private var onnxSide: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,6 +101,8 @@ class AutoPilotService : Service() {
         super.onCreate()
         loadPrefs()
         loadLearnedFromDisk()
+        onnxReady = OnnxBoardReader.load(this)
+        logLine(if (onnxReady) "board reader: onnx models loaded" else "board reader: onnx failed (" + OnnxBoardReader.error() + "), falling back to templates")
         createChannel()
         addKeepScreenOn()
     }
@@ -318,7 +322,7 @@ class AutoPilotService : Service() {
 
     /** First read of the session: the only time a position is taken on trust. */
     private fun anchorFrom(raw: String) {
-        val derived = deriveSideFromBoard(raw)
+        val derived = onnxSide ?: deriveSideFromBoard(raw)
         if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
         myWhite = derived
         viewFlipped = !myWhite
@@ -415,9 +419,21 @@ class AutoPilotService : Service() {
                     continue
                 }
                 bmpW = bmp.width; bmpH = bmp.height
+                var onnxScan: OnnxBoardReader.Scan? = null
+                if (onnxReady) {
+                    val sc = OnnxBoardReader.scan(bmp)
+                    if (sc != null && sc.inView >= 0.5f) {
+                        onnxScan = sc
+                        rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
+                        viewFlipped = false
+                        onnxSide = sc.whiteAtBottom
+                    } else {
+                        Log.w(TAG, "onnx: no board in view (" + (sc?.inView ?: -1f) + ")")
+                    }
+                }
 
                 // the board rect always comes from the image: on a timer, and again after any failed read
-                if (rect == null || System.currentTimeMillis() - lastRectDetect > 60000) {
+                if (onnxScan == null && (rect == null || System.currentTimeMillis() - lastRectDetect > 60000)) {
                     lastRectDetect = System.currentTimeMillis()
                     val r = BoardReader.detectRect(bmp)
                     if (r != null) {
@@ -486,11 +502,25 @@ class AutoPilotService : Service() {
 
                 val w = bmp.width
                 val h = bmp.height
-                val px = IntArray(w * h)
-                bmp.getPixels(px, 0, w, 0, 0, w, h)
-                bmp.recycle()
-                val rd = BoardReader.read(px, w, h, rect!!)
-                if (rd == null) {
+                val px: IntArray
+                val rd: BoardReader.Read?
+                if (onnxScan != null) {
+                    px = IntArray(0)
+                    rd = BoardReader.Read(onnxScan.board, onnxScan.minConfidence, "onnx")
+                    bmp.recycle()
+                } else {
+                    px = IntArray(w * h)
+                    bmp.getPixels(px, 0, w, 0, 0, w, h)
+                    bmp.recycle()
+                    rd = BoardReader.read(px, w, h, rect!!)
+                }
+                // every tap is gated on how sure the reader is about every square
+                if (onnxScan != null && rd != null && rd.minScore < 0.80f) {
+                    Log.w(TAG, "onnx low confidence " + rd.minScore + " board=" + rd.board)
+                    delay(400)
+                    continue
+                }
+                if (rd == null && onnxScan == null) {
                     // an unknown board skin: if this is the start position, learn its pieces right here
                     val cal = BoardReader.calibrate(px, w, h, rect!!)
                     if (cal != null) {
@@ -536,6 +566,10 @@ class AutoPilotService : Service() {
                     }
                     Log.w(TAG, "read returned null ($nullCount)")
                     delay(600)
+                    continue
+                }
+                if (rd == null) {
+                    delay(400)
                     continue
                 }
                 nullSince = 0L; nullCount = 0

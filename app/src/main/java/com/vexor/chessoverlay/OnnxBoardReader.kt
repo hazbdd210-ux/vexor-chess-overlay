@@ -26,7 +26,9 @@ object OnnxBoardReader {
         val minConfidence: Float,
         val whiteAtBottom: Boolean,
         val quarterTurns: Int,
-        val inView: Float
+        val inView: Float,
+        val corners: FloatArray,    // 4 x (x,y) in image pixels
+        val square: Float           // side of one square in image pixels
     )
 
     private var env: OrtEnvironment? = null
@@ -166,7 +168,8 @@ object OnnxBoardReader {
         for (s in 0 until 64) sb.append(if (ordered[s] == 0) '.' else SYMBOLS[ordered[s]])
         var minConf = 1f
         for (v in orderedConf) if (v < minConf) minConf = v
-        return Scan(sb.toString(), minConf, whiteAtBottom, quarterTurns, sigmoid(present))
+        val squareSide = Math.hypot((c[2] - c[0]).toDouble(), (c[3] - c[1]).toDouble()).toFloat() / 8f
+        return Scan(sb.toString(), minConf, whiteAtBottom, quarterTurns, sigmoid(present), c, squareSide)
     }
 
     // ---- geometry and bitmaps -------------------------------------------------------------
