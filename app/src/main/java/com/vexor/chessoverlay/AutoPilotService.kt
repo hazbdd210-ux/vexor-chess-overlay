@@ -414,6 +414,26 @@ class AutoPilotService : Service() {
                     }
                     if (nullSince == 0L) nullSince = System.currentTimeMillis()
                     nullCount++
+                    // a result dialog covers the board at the end of a game: the tree still knows
+                    if (nullCount % 5 == 0) {
+                        val dlg = findButton(acc, ANY_START_RE)
+                        if (dlg != null) {
+                            val verdict = dialogVerdict(acc)
+                            if (!resultWritten) {
+                                logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
+                                writeResult(verdict, "result dialog: " + dlg.second)
+                            }
+                            gameOver = true
+                            gameOverBoard = ""
+                            if (System.currentTimeMillis() - lastStartTap > 9000) {
+                                lastStartTap = System.currentTimeMillis()
+                                logLine("pressing \"" + dlg.second + "\" to start the next game")
+                                acc.tap(dlg.first[0], dlg.first[1], 60L) { ok -> Log.i(TAG, "next-game tap ok=$ok") }
+                            }
+                            delay(2500)
+                            continue
+                        }
+                    }
                     if (nullCount % 10 == 0) {
                         rect = null
                         lastRectDetect = 0L
@@ -678,6 +698,38 @@ class AutoPilotService : Service() {
 
     private val REMATCH_RE = Regex("(?i)^(rematch|play again|new game|next game|new bot|play bots?)$")
     private val ANY_START_RE = Regex("(?i)(rematch|play again|new game|new bot)")
+
+    /** All visible text in the window tree, joined. Used to read the result dialog. */
+    private fun treeText(acc: AutoTapService): String {
+        val sb = StringBuilder()
+        try {
+            for (win in acc.windows) {
+                val root = try { win.root } catch (_: Exception) { null } ?: continue
+                collectText(root, sb, 0)
+            }
+        } catch (_: Exception) {}
+        return sb.toString()
+    }
+
+    private fun collectText(n: android.view.accessibility.AccessibilityNodeInfo?, sb: StringBuilder, depth: Int) {
+        if (n == null || depth > 40) return
+        try {
+            n.text?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+            n.contentDescription?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+            for (i in 0 until n.childCount) collectText(n.getChild(i), sb, depth + 1)
+        } catch (_: Exception) {}
+    }
+
+    /** WIN / LOSS / DRAW from the dialog wording; UNKNOWN when it does not say. */
+    private fun dialogVerdict(acc: AutoTapService): String {
+        val t = treeText(acc).lowercase()
+        return when {
+            t.contains("you beat") || t.contains("you won") || t.contains("victory") -> "WIN"
+            t.contains("you lost") || t.contains("you lose") || t.contains("defeat") -> "LOSS"
+            t.contains("draw") || t.contains("stalemate") || t.contains("insufficient") -> "DRAW"
+            else -> "UNKNOWN"
+        }
+    }
 
     private fun findButton(acc: AutoTapService, re: Regex): Pair<FloatArray, String>? {
         try {
