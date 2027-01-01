@@ -47,7 +47,7 @@ class StockfishEngine(private val context: Context) {
                 send("uci")
                 val ok = waitFor("uciok", 5000)
                 if (!ok) { stop(); return false }
-                send("setoption name Threads value 2")
+                send("setoption name Threads value 1")   // one thread is faster at our depths on phones (measured)
                 send("setoption name Hash value 64")
                 // Syzygy endgame tablebases: used if the user drops .rtbw/.rtbz files in this folder
                 try {
