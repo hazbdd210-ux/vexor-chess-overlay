@@ -83,6 +83,11 @@ class AutoPilotService : Service() {
     // true only when the frame being played came out of the model, not the template reader
     @Volatile private var frameFromModel = false
     private var loggedGeom = false
+    // the orientation is a property of the game, not of one frame: the model's per-frame
+    // white-at-bottom guess is wrong on some skins and mirroring every tap silently
+    @Volatile private var gameWhiteBottom: Boolean? = null
+    private var orientationProbed = false
+    private var loggedOrientMismatch = false
     // writing full-screen captures to app storage is opt-in, never on by default
     private var dumpCapture = false
     // guide mode reads and thinks but never taps: the same pilot, with its hands off
@@ -439,6 +444,9 @@ class AutoPilotService : Service() {
         savePrefs()
         // the model hands back a board with White at the bottom already; only the template read needs turning
         val b = if (!fromModel && viewFlipped) raw.reversed() else raw
+        gameWhiteBottom = myWhite
+        orientationProbed = false
+        loggedOrientMismatch = false
         resyncFrom(b, myWhite)
         logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
     }
@@ -556,6 +564,12 @@ class AutoPilotService : Service() {
                     if (sc != null && sc.inView >= 0.5f && plausibleBoard(sc.board)) {
                         onnxScan = sc
                         rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
+                        val gwb = gameWhiteBottom
+                        if (gwb != null && sc.whiteAtBottom != gwb && !loggedOrientMismatch) {
+                            loggedOrientMismatch = true
+                            logLine("ORIENTATION: the model reads white_bottom=" + sc.whiteAtBottom +
+                                " but this game is white_bottom=" + gwb + " - keeping the game's and logging it once")
+                        }
                         if (!loggedGeom) {
                             loggedGeom = true
                             val dm = resources.displayMetrics
@@ -912,6 +926,18 @@ class AutoPilotService : Service() {
                         delay(400)
                         continue
                     }
+                    if (age > 3000 && !orientationProbed && !promoPending) {
+                        // the board took none of the taps: either the position is wrong or the
+                        // board is the other way up. Try the mirror once before giving up.
+                        orientationProbed = true
+                        gameWhiteBottom = !(gameWhiteBottom ?: myWhite)
+                        retaps = 0
+                        logLine("ORIENTATION PROBE: " + pendingMove + " did not land, retrying with white_bottom=" + gameWhiteBottom)
+                        tapMove(acc, pendingMove!!)
+                        pendingTs = System.currentTimeMillis()
+                        delay(400)
+                        continue
+                    }
                     if (age > 3000) {
                         stuckSame++
                         logLine("move " + pendingMove + " never appeared after 2 retaps (stuck " + stuckSame + "/3); the position stays confirmed")
@@ -1035,6 +1061,8 @@ class AutoPilotService : Service() {
     /** Start of a new game: forget everything about the old one. */
     private fun resetForNewGame(rawBoard: String, fromModel: Boolean) {
         myWhite = if (fromModel) (onnxSide ?: deriveSideFromBoard(rawBoard)) else deriveSideFromBoard(rawBoard)
+        gameWhiteBottom = myWhite
+        orientationProbed = false
         viewFlipped = !myWhite
         if (minAgreement < 1f) logLine("lowest four-way agreement this game: " + minAgreement)
         minAgreement = 1f
@@ -1212,10 +1240,9 @@ class AutoPilotService : Service() {
         val tr = to / 8; val tc = to % 8
         // our board is normalised White at the bottom; when the game is drawn from Black's side
         // every square sits half a turn away on the screen
-        // the orientation must match the frame the move was read from: the model reports the
-        // side at the bottom, the template reader does not, and a stale orientation taps
-        // mirrored squares on a Black game
-        val screenWhite = if (frameFromModel) screenWhiteAtBottom else myWhite
+        // the orientation belongs to the game, not to one frame: a single wrong white-at-bottom
+        // guess mirrors every tap and the board never changes
+        val screenWhite = gameWhiteBottom ?: myWhite
         val sfr = if (screenWhite) fr else 7 - fr
         val sfc = if (screenWhite) fc else 7 - fc
         val str = if (screenWhite) tr else 7 - tr
