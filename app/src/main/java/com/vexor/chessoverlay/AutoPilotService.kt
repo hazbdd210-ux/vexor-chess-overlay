@@ -381,14 +381,14 @@ class AutoPilotService : Service() {
     }
 
     /** First read of the session: the only time a position is taken on trust. */
-    private fun anchorFrom(raw: String) {
-        val derived = onnxSide ?: deriveSideFromBoard(raw)
+    private fun anchorFrom(raw: String, fromModel: Boolean) {
+        val derived = if (fromModel) (onnxSide ?: deriveSideFromBoard(raw)) else deriveSideFromBoard(raw)
         if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
         myWhite = derived
         viewFlipped = !myWhite
         savePrefs()
         // the model hands back a board with White at the bottom already; only the template read needs turning
-        val b = if (onnxSide == null && viewFlipped) raw.reversed() else raw
+        val b = if (!fromModel && viewFlipped) raw.reversed() else raw
         resyncFrom(b, myWhite)
         logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
     }
@@ -484,10 +484,23 @@ class AutoPilotService : Service() {
                     continue
                 }
                 bmpW = bmp.width; bmpH = bmp.height
+                // whatever happens below, nothing may be tapped while another app is in front
+                val fg0 = foregroundPkg(acc)
+                if (fg0 != null && fg0 != "com.chess") {
+                    if (fg0 != lastForeignPkg) logLine("FOREIGN_APP $fg0 - not tapping, waiting for chess.com")
+                    lastForeignPkg = fg0
+                    bmp.recycle()
+                    delay(1500)
+                    continue
+                }
+                lastForeignPkg = null
                 var onnxScan: OnnxBoardReader.Scan? = null
                 if (onnxReady) {
                     val sc = OnnxBoardReader.scan(bmp)
-                    if (sc != null && sc.inView >= 0.5f) {
+                    if (sc != null && sc.inView >= 0.5f && !plausibleBoard(sc.board)) {
+                        Log.w(TAG, "onnx: implausible board refused (" + sc.board + ")")
+                    }
+                    if (sc != null && sc.inView >= 0.5f && plausibleBoard(sc.board)) {
                         onnxScan = sc
                         rect = BoardReader.Rect(sc.corners[0], sc.corners[1], sc.square)
                         screenWhiteAtBottom = sc.whiteAtBottom
@@ -600,11 +613,13 @@ class AutoPilotService : Service() {
                     lowConf++
                     Log.w(TAG, "onnx doubtful read conf=" + rd.minScore + " agreement=" + onnxScan.agreement + " (" + lowConf + ") board=" + rd.board)
                     if (lowConf >= 10) {
-                        logLine("onnx: ten doubtful reads in a row - stopping the pilot (" + rd.board + ")")
-                        setNotif("stopped: the reader could not agree with itself")
-                        writeResult("UNKNOWN", "onnx low confidence")
-                        running = false
-                        break
+                        logLine("onnx: ten doubtful reads in a row - re-anchoring from a fresh read")
+                        lowConf = 0
+                        desync = 0
+                        rect = null
+                        lastRectDetect = 0L
+                        delay(600)
+                        continue
                     }
                     delay(400)
                     continue
@@ -665,14 +680,6 @@ class AutoPilotService : Service() {
                 nullSince = 0L; nullCount = 0
                 // chess.com draws the board from our own side, so a Black game reads 180-rotated
                 val board = if (onnxScan == null && viewFlipped) rd.board.reversed() else rd.board
-                if (promoPending && board == promoFromBoard && promoTries < 5) {
-                    promoTries++
-                    logLine("promotion pending on the board - choosing the queen (try " + promoTries + ")")
-                    tapPromotion(acc)
-                    delay(900)
-                    continue
-                }
-                if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }
                 if (board != lastBoard) {
                     lastBoard = board
                     stable = 0
@@ -697,7 +704,7 @@ class AutoPilotService : Service() {
                 val expected = boardStr(state)
                 if (firstRead) {
                     firstRead = false
-                    anchorFrom(rd.board)
+                    anchorFrom(rd.board, onnxScan != null)
                     delay(300)
                     continue
                 }
@@ -728,7 +735,7 @@ class AutoPilotService : Service() {
                                 logLine("RE-ANCHOR reachable in two plies: fen=" + ChessEngine.toFen(state))
                             } else {
                                 logLine("RE-ANCHOR not reachable: was " + expected + " now " + board)
-                                anchorFrom(rd.board)
+                                anchorFrom(rd.board, onnxScan != null)
                             }
                             desync = 0
                             delay(400)
@@ -740,6 +747,7 @@ class AutoPilotService : Service() {
                     }
                     desync = 0
                     stuckSame = 0
+                    if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved by the proof") }
                     state = proof.st
                     if (onnxScan == null) BoardReader.reinforce(px, w, h, rect!!, board)
                     pendingMove = null
@@ -766,7 +774,7 @@ class AutoPilotService : Service() {
                         logLine("readable board after an unknown result - resuming")
                         gameOver = false
                         resultWritten = false
-                        anchorFrom(rd.board)
+                        anchorFrom(rd.board, onnxScan != null)
                         delay(300)
                         continue
                     }
@@ -786,6 +794,23 @@ class AutoPilotService : Service() {
 
                 if (pendingMove != null) {
                     val age = System.currentTimeMillis() - pendingTs
+                    // the picker is up until a proof shows the promoted move: tap it again, slot 0 first
+                    if (promoPending && age > 1500) {
+                        if (promoTries < 5) {
+                            promoTries++
+                            logLine("promotion pending - choosing the queen (try " + promoTries + ")")
+                            tapPromotion(acc)
+                            pendingTs = System.currentTimeMillis()
+                            delay(900)
+                            continue
+                        }
+                        logLine("promotion: gave up after five tries, dropping the move")
+                        promoPending = false
+                        promoTries = 0
+                        pendingMove = null
+                        delay(600)
+                        continue
+                    }
                     if (age > 3000 && retaps < 2 && !promoPending) {
                         retaps++
                         logLine("tap unconfirmed after " + age + "ms, re-tapping " + pendingMove + " (retap " + retaps + "/2)")
@@ -811,7 +836,7 @@ class AutoPilotService : Service() {
                                 break
                             }
                             logLine("STUCK-RECOVER #" + stuckTotal + ": re-anchoring from the read board")
-                            anchorFrom(rd.board)
+                            anchorFrom(rd.board, onnxScan != null)
                             stuckSame = 0
                             delay(1200)
                             continue
@@ -830,9 +855,7 @@ class AutoPilotService : Service() {
                         pendingMove = uci
                         pendingTs = System.currentTimeMillis()
                         retaps = 0
-                        // the picker leaves the board reading the position BEFORE the move, so that
-                        // is what the promotion tap has to compare against
-                        if (promoPending) promoFromBoard = board
+
                         // the result is written only when the proof path confirms the move
                     } else delay(700)
                 } else {
@@ -896,6 +919,16 @@ class AutoPilotService : Service() {
         gameOver = true
     }
 
+    /** A board a real game could be in: both kings, no impossible pawns. */
+    private fun plausibleBoard(b: String): Boolean {
+        if (b.length != 64) return false
+        if (b.count { it == 'K' } != 1 || b.count { it == 'k' } != 1) return false
+        if (b.count { it == 'P' } > 8 || b.count { it == 'p' } > 8) return false
+        for (i in 0 until 8) if (b[i] == 'P' || b[i] == 'p') return false
+        for (i in 56 until 64) if (b[i] == 'P' || b[i] == 'p') return false
+        return true
+    }
+
     private val START_BOARD: String = "rnbqkbnr" + "pppppppp" + ".".repeat(32) + "PPPPPPPP" + "RNBQKBNR"
 
     /** The start position seen from either side (chess.com shows your own pieces at the bottom). */
@@ -911,7 +944,7 @@ class AutoPilotService : Service() {
         readCount = 0
         promoFromBoard = ""
         state = ChessEngine.startPos()
-        state.whiteToMove = myWhite
+        state.whiteToMove = true
         movesSoFar.clear()
         posCounts.clear()
         stuckSame = 0
@@ -972,8 +1005,6 @@ class AutoPilotService : Service() {
         gameOver = true
         gameOverBoard = ""
         dialogHandled = true
-        // the side belongs to the game that just ended: the next one decides its own
-        onnxSide = null
         if (System.currentTimeMillis() - lastStartTap > 9000) {
             lastStartTap = System.currentTimeMillis()
             logLine("pressing \"" + dlg.second + "\" to start the next game")

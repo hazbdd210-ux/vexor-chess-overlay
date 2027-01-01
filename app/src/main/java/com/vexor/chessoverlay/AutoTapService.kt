@@ -29,8 +29,19 @@ class AutoTapService : AccessibilityService() {
         super.onDestroy()
     }
 
+    /** Nothing may be tapped while another app is in front: this is the only gate every gesture passes. */
+    private fun foregroundPkg(): String? = try {
+        rootInActiveWindow?.packageName?.toString()
+    } catch (t: Throwable) { null }
+
     fun tap(x: Float, y: Float, durationMs: Long = 80L, callback: ((Boolean) -> Unit)? = null) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            callback?.invoke(false)
+            return
+        }
+        val fg = foregroundPkg()
+        if (fg != null && fg != "com.chess") {
+            android.util.Log.w("VEXOR", "tap refused: " + fg + " is in front")
             callback?.invoke(false)
             return
         }
