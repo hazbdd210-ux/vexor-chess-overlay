@@ -97,6 +97,13 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        // opening the app while the pilot is playing brings the panel back, Stop included
+        try {
+            if (AutoPilotService.running && Settings.canDrawOverlays(this)) {
+                val svc = Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_SHOW_PANEL)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun refreshStatus() {

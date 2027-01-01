@@ -31,6 +31,8 @@ class OverlayService : Service() {
 
     companion object {
         const val ACTION_START = "start"
+        /** Opening the app while a run is going: show the panel again, with its Stop. */
+        const val ACTION_SHOW_PANEL = "show-panel"
         const val ACTION_STOP = "stop"
         private const val CHANNEL_ID = "vexor_chess_overlay"
         private const val NOTIF_ID = 9002
@@ -94,6 +96,10 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
+            ACTION_SHOW_PANEL -> {
+                startForeground(NOTIF_ID, notification())
+                if (panelView == null) showPanel() else bringPanelBack()
+            }
             else -> {
                 startForeground(NOTIF_ID, notification())
                 if (panelView == null) showPanel()
@@ -158,57 +164,23 @@ class OverlayService : Service() {
         wm.addView(markerView, mlp)
     }
 
-    private var bubbleView: View? = null
-
-    /** One stop, from every place: the panel button, the bubble, or an explicit stop of the app. */
+    /** One stop, from every place: the panel button, or an explicit stop of the app. */
     private fun stopPilot(): Boolean {
         val was = AutoPilotService.running
         try { stopService(Intent(this, AutoPilotService::class.java)) } catch (_: Exception) {}
         return was
     }
 
+    /** Hide puts the panel away completely. The pilot is untouched; opening the app brings it back. */
     private fun hidePanel() {
         try { panelView?.let { wm.removeView(it) } } catch (_: Exception) {}
-        showBubble()
     }
 
     /** Bring the panel back after it was hidden; the pilot was never touched. */
     private fun bringPanelBack() {
-        hideBubble()
         val v = panelView ?: return
         val lp = panelLp ?: return
         try { wm.addView(v, lp) } catch (_: Exception) {}
-    }
-
-    private fun overlayType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-
-    private fun showBubble() {
-        if (bubbleView != null) return
-        val b = TextView(this).apply {
-            text = "V"
-            setTextColor(0xFF101010.toInt())
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xCCFFD54F.toInt())
-            setPadding(30, 14, 30, 14)
-            setOnClickListener { bringPanelBack() }
-            setOnLongClickListener { stopPilot(); hideBubble(); toast("Pilot stopped"); true }
-        }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = 20
-        lp.y = 220
-        try { wm.addView(b, lp); bubbleView = b } catch (_: Exception) {}
-    }
-
-    private fun hideBubble() {
-        try { bubbleView?.let { wm.removeView(it) } } catch (_: Exception) {}
-        bubbleView = null
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -441,7 +413,6 @@ class OverlayService : Service() {
             mode = Mode.STOPPED
             loopJob?.cancel(); calcJob?.cancel()
             val wasPilot = stopPilot()
-            hideBubble()
             statusTv?.text = if (wasPilot) "Stopped the pilot." else "Stopped."
             toast(if (wasPilot) "Pilot stopped" else "Stopped")
             updateUi()
@@ -833,7 +804,6 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         try { tickRunnable?.let { tickRef?.removeCallbacks(it) } } catch (_: Exception) {}
-        hideBubble()
         super.onDestroy()
         calcJob?.cancel()
         loopJob?.cancel()
