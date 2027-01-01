@@ -1,0 +1,7 @@
+Starting: Intent { cmp=com.vexor.chessoverlay/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: com.vexor.chessoverlay/.MainActivity
+TotalTime: 1699
+WaitTime: 1702
+Complete
