@@ -158,6 +158,59 @@ class OverlayService : Service() {
         wm.addView(markerView, mlp)
     }
 
+    private var bubbleView: View? = null
+
+    /** One stop, from every place: the panel button, the bubble, or an explicit stop of the app. */
+    private fun stopPilot(): Boolean {
+        val was = AutoPilotService.running
+        try { stopService(Intent(this, AutoPilotService::class.java)) } catch (_: Exception) {}
+        return was
+    }
+
+    private fun hidePanel() {
+        try { panelView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        showBubble()
+    }
+
+    /** Bring the panel back after it was hidden; the pilot was never touched. */
+    private fun bringPanelBack() {
+        hideBubble()
+        val v = panelView ?: return
+        val lp = panelLp ?: return
+        try { wm.addView(v, lp) } catch (_: Exception) {}
+    }
+
+    private fun overlayType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+    private fun showBubble() {
+        if (bubbleView != null) return
+        val b = TextView(this).apply {
+            text = "V"
+            setTextColor(0xFF101010.toInt())
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xCCFFD54F.toInt())
+            setPadding(30, 14, 30, 14)
+            setOnClickListener { bringPanelBack() }
+            setOnLongClickListener { stopPilot(); hideBubble(); toast("Pilot stopped"); true }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(), WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = 20
+        lp.y = 220
+        try { wm.addView(b, lp); bubbleView = b } catch (_: Exception) {}
+    }
+
+    private fun hideBubble() {
+        try { bubbleView?.let { wm.removeView(it) } } catch (_: Exception) {}
+        bubbleView = null
+    }
+
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     private fun whoAmI(): String = if (mySideWhite) "White" else "Black"
     private fun turnName(): String = if (currentState.whiteToMove) "White" else "Black"
@@ -363,21 +416,40 @@ class OverlayService : Service() {
             updateUi()
         }
         btnGuide.setOnClickListener {
-            mode = Mode.GUIDE
-            startLoop()
-            statusTv?.text = "GUIDE: will show best move (no tapping)."
-            toast("Guide mode ON")
+            // same pilot as AUTO, with its hands off: it reads the board and says the move,
+            // nothing to calibrate and no second reader
+            if (AutoPilotService.running) {
+                toast("The auto pilot is already running.")
+                return@setOnClickListener
+            }
+            mode = Mode.STOPPED
+            loopJob?.cancel(); calcJob?.cancel()
+            try {
+                val svc = Intent(this, AutoPilotService::class.java)
+                    .setAction(AutoPilotService.ACTION_START)
+                    .putExtra("guide", true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
+                statusTv?.text = "GUIDE: the pilot is reading the board and will not tap."
+                toast("Guide mode on")
+            } catch (t: Throwable) {
+                statusTv?.text = "Could not start the pilot: " + t.message
+                toast("Could not start the pilot")
+            }
             updateUi()
         }
         btnStopMode.setOnClickListener {
             mode = Mode.STOPPED
             loopJob?.cancel(); calcJob?.cancel()
-            val wasPilot = AutoPilotService.running
-            try { stopService(Intent(this, AutoPilotService::class.java)) } catch (_: Exception) {}
+            val wasPilot = stopPilot()
+            hideBubble()
             statusTv?.text = if (wasPilot) "Stopped the pilot." else "Stopped."
             toast(if (wasPilot) "Pilot stopped" else "Stopped")
             updateUi()
         }
+
+        // hiding the panel puts it away and leaves the pilot playing: a small bubble stays on
+        // the board so he can bring the panel back or stop the run from there
+        view.findViewById<Button>(R.id.btnHide).setOnClickListener { hidePanel() }
 
         // while the pilot is playing, three empty fields read as a broken app: show one line
         // that carries the last move instead, so the panel proves the pilot is alive
@@ -761,6 +833,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         try { tickRunnable?.let { tickRef?.removeCallbacks(it) } } catch (_: Exception) {}
+        hideBubble()
         super.onDestroy()
         calcJob?.cancel()
         loopJob?.cancel()

@@ -97,6 +97,15 @@
                 android:layout_weight="1"
                 android:text="Stop"
                 android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnHide"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Hide"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <Button

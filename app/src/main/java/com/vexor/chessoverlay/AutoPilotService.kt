@@ -84,6 +84,8 @@ class AutoPilotService : Service() {
     @Volatile private var frameFromModel = false
     // writing full-screen captures to app storage is opt-in, never on by default
     private var dumpCapture = false
+    // guide mode reads and thinks but never taps: the same pilot, with its hands off
+    @Volatile private var guideOnly = false
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     /**
@@ -188,6 +190,7 @@ class AutoPilotService : Service() {
             return START_NOT_STICKY
         }
         dumpCapture = intent.getBooleanExtra("dumpcapture", false)
+        guideOnly = intent.getBooleanExtra("guide", false)
         armWatchdog()
         val side = intent?.getStringExtra("side")
         if (side != null) { myWhite = side != "black"; viewFlipped = !myWhite }
@@ -1205,6 +1208,10 @@ class AutoPilotService : Service() {
         val stc = if (screenWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
         lastMove = uci
+        if (guideOnly) {
+            logLine("GUIDE " + uci + " (best move, not tapped)")
+            return
+        }
         acc.tapMove(r.cx(sfc), r.cy(sfr), r.cx(stc), r.cy(str), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
         delay(500)
         if (uci.length > 4) {
