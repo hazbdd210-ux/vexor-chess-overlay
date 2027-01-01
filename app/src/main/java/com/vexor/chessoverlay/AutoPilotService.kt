@@ -60,6 +60,7 @@ class AutoPilotService : Service() {
     private var retaps = 0
     private var stuckSame = 0
     private var stuckTotal = 0
+    private val posCounts = HashMap<String, Int>()
     private var lastStartTap = 0L
     private var bmpW = 1080
     private var bmpH = 2400
@@ -238,6 +239,8 @@ class AutoPilotService : Service() {
         while (running) {
             try {
                 runLoop()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                break
             } catch (e: Throwable) {
                 logLine("WATCHDOG loop died: " + e.toString() + " | " + e.stackTraceToString().take(800))
                 setNotif("pilot error, restarting: " + (e.message ?: e.toString()))
@@ -596,7 +599,15 @@ class AutoPilotService : Service() {
     private fun checkGameOver() {
         val mate = ChessEngine.isMate(state)
         val stale = ChessEngine.isStalemate(state)
-        if (!mate && !stale) return
+        if (!mate && !stale) {
+            if (ChessEngine.insufficientMaterial(state)) { writeResult("DRAW", "insufficient material"); gameOver = true; return }
+            if (ChessEngine.fiftyMove(state)) { writeResult("DRAW", "fifty-move rule"); gameOver = true; return }
+            val key = boardStr(state) + (if (state.whiteToMove) " w" else " b")
+            val n = (posCounts[key] ?: 0) + 1
+            posCounts[key] = n
+            if (n >= 3) { writeResult("DRAW", "threefold repetition"); gameOver = true }
+            return
+        }
         val iAmWhite = myWhite
         val result = when {
             mate && state.whiteToMove == iAmWhite -> "LOSS"
@@ -619,6 +630,7 @@ class AutoPilotService : Service() {
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
+        posCounts.clear()
         movesPlayed = 0
         pendingMove = null
         retaps = 0

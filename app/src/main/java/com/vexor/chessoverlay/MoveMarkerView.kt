@@ -42,6 +42,8 @@ class MoveMarkerView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        // the auto pilot screenshots the board: never draw over it
+        if (AutoPilotService.running) return
         val f = from
         val t = to
         if (f == null || t == null) return

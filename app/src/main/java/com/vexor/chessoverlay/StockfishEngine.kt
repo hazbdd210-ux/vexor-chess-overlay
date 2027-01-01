@@ -47,8 +47,8 @@ class StockfishEngine(private val context: Context) {
                 send("uci")
                 val ok = waitFor("uciok", 5000)
                 if (!ok) { stop(); return false }
-                send("setoption name Threads value 4")
-                send("setoption name Hash value 256")
+                send("setoption name Threads value 2")
+                send("setoption name Hash value 64")
                 // Syzygy endgame tablebases: used if the user drops .rtbw/.rtbz files in this folder
                 try {
                     val tb = File(context.filesDir, "syzygy")

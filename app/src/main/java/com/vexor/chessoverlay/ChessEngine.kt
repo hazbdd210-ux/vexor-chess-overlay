@@ -277,6 +277,26 @@ object ChessEngine {
     fun isMate(s: State): Boolean = inCheck(s) && legalMoves(s).isEmpty()
     fun isStalemate(s: State): Boolean = !inCheck(s) && legalMoves(s).isEmpty()
 
+    /** No sequence of legal moves can produce mate: K v K, K+minor v K, K+B v K+B. */
+    fun insufficientMaterial(s: State): Boolean {
+        var minors = 0
+        var bishopsWhite = 0
+        var bishopsBlack = 0
+        for (c in s.board) {
+            when (c) {
+                'p', 'P', 'r', 'R', 'q', 'Q' -> return false
+                'n', 'N' -> minors++
+                'b' -> { minors++; bishopsWhite++ }
+                'B' -> { minors++; bishopsBlack++ }
+            }
+        }
+        if (minors <= 1) return true
+        return minors == 2 && bishopsWhite == 1 && bishopsBlack == 1
+    }
+
+    /** Draw by the fifty-move rule (100 half-moves without a pawn move or capture). */
+    fun fiftyMove(s: State): Boolean = s.halfmove >= 100
+
     private fun pseudoMoves(s: State): List<Move> {
         val moves = ArrayList<Move>(64)
         for (i in 0 until 64) {
@@ -381,17 +401,17 @@ object ChessEngine {
         }
         val white = isWhite(s.board[i])
         if (white && i == 60) {
-            if (s.castleWK && s.board[61] == '.' && s.board[62] == '.' && !squareAttacked(s, 60, false) && !squareAttacked(s, 61, false) && !squareAttacked(s, 62, false)) {
+            if (s.castleWK && s.board[63] == 'R' && s.board[61] == '.' && s.board[62] == '.' && !squareAttacked(s, 60, false) && !squareAttacked(s, 61, false) && !squareAttacked(s, 62, false)) {
                 moves.add(Move(60, 62, isCastle = true))
             }
-            if (s.castleWQ && s.board[59] == '.' && s.board[58] == '.' && s.board[57] == '.' && !squareAttacked(s, 60, false) && !squareAttacked(s, 59, false) && !squareAttacked(s, 58, false)) {
+            if (s.castleWQ && s.board[56] == 'R' && s.board[59] == '.' && s.board[58] == '.' && s.board[57] == '.' && !squareAttacked(s, 60, false) && !squareAttacked(s, 59, false) && !squareAttacked(s, 58, false)) {
                 moves.add(Move(60, 58, isCastle = true))
             }
         } else if (!white && i == 4) {
-            if (s.castleBK && s.board[5] == '.' && s.board[6] == '.' && !squareAttacked(s, 4, true) && !squareAttacked(s, 5, true) && !squareAttacked(s, 6, true)) {
+            if (s.castleBK && s.board[7] == 'r' && s.board[5] == '.' && s.board[6] == '.' && !squareAttacked(s, 4, true) && !squareAttacked(s, 5, true) && !squareAttacked(s, 6, true)) {
                 moves.add(Move(4, 6, isCastle = true))
             }
-            if (s.castleBQ && s.board[3] == '.' && s.board[2] == '.' && s.board[1] == '.' && !squareAttacked(s, 4, true) && !squareAttacked(s, 3, true) && !squareAttacked(s, 2, true)) {
+            if (s.castleBQ && s.board[0] == 'r' && s.board[3] == '.' && s.board[2] == '.' && s.board[1] == '.' && !squareAttacked(s, 4, true) && !squareAttacked(s, 3, true) && !squareAttacked(s, 2, true)) {
                 moves.add(Move(4, 2, isCastle = true))
             }
         }

@@ -340,6 +340,10 @@ class OverlayService : Service() {
         btnSyncTurn.setOnClickListener { currentState.whiteToMove = mySideWhite; statusTv?.text = "Turn set to ${turnName()}"; updateUi() }
 
         btnAutoPlay.setOnClickListener {
+            if (AutoPilotService.running) {
+                toast("The auto pilot is running. Stop it first.")
+                return@setOnClickListener
+            }
             mode = Mode.AUTO
             startLoop()
             statusTv?.text = "AUTO: will read board, think, and tap my moves."
@@ -361,10 +365,11 @@ class OverlayService : Service() {
             updateUi()
         }
 
-        // default mode guide (simple)
+        // default mode guide (simple). The loop is NOT started automatically:
+        // AutoPilotService owns capture and play, and a second capture loop with its own
+        // engine was fighting it and corrupting the pilot's screenshots.
         mode = Mode.GUIDE
-        startLoop()
-        statusTv?.text = "Ready. 1) Settings -> Set A8 then H1. 2) Choose My Side. 3) Press Auto or Guide."
+        statusTv?.text = "Ready. Press Auto or Guide to start this overlay (the auto pilot must be off)."
         updateUi()
     }
 
