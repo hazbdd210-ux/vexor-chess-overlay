@@ -1,0 +1,103 @@
+name: webprobe
+
+# Smallest possible proof that chess.com's web board is reachable from a WebView:
+# boot an emulator, install the app, open WebProbeActivity, and print what the page
+# reports about itself (title, url, whether wc-chess-board exists, its outerHTML length).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/webprobe.yml'
+      - 'app/src/main/java/com/vexor/chessoverlay/WebProbeActivity.kt'
+
+jobs:
+  webprobe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk || true
+          df -h
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Build debug APK with the x86_64 slice
+        run: ./gradlew --no-daemon :app:assembleDebug -PemuAbi
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || true
+
+      - name: Boot emulator and run the WebView probe
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -x
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n com.vexor.chessoverlay/.WebProbeActivity
+            sleep 30
+            adb logcat -d -s VEXOR:V > probe-log.txt 2>&1 || true
+            adb exec-out screencap -p > probe-screen.png 2>/dev/null || true
+            echo '---- WEBPROBE LINES ----'
+            grep WEBPROBE probe-log.txt || true
+            echo '---- END ----'
+
+      - name: Report the answer
+        if: always()
+        run: |
+          set -uo pipefail
+          {
+            echo "## WebView probe on the chess.com web board"
+            echo ""
+            echo '```'
+            grep WEBPROBE probe-log.txt 2>/dev/null || echo "NO WEBPROBE LINE AT ALL"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if ! grep -q WEBPROBE probe-log.txt 2>/dev/null; then
+            echo "::error::the probe activity never logged; see the logcat artifact"
+            exit 1
+          fi
+          line=$(grep 'WEBPROBE t+' probe-log.txt | tail -1)
+          [ -n "$line" ] || line=$(grep WEBPROBE probe-log.txt | tail -1)
+          if echo "$line" | grep -q 'board\\":true'; then
+            echo "ROUTE ALIVE: wc-chess-board present"
+          else
+            echo "ROUTE DEAD: no wc-chess-board in the DOM"
+            echo "::error::chess.com did not give the WebView a board element: $line"
+            exit 1
+          fi
+
+      - name: Upload probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webprobe-artifacts
+          path: |
+            probe-log.txt
+            probe-screen.png
+          if-no-files-found: warn
+          retention-days: 14
