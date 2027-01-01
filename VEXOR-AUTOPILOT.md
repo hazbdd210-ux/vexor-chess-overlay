@@ -14,12 +14,18 @@ Status: built and validated on real screenshots; not yet installed on the phone.
   board to confirm -> detect the opponent's reply by matching one legal move -> repeat.
   Also: board rectangle auto-detection with a fallback, desync resync, turn-flip recovery,
   promotion tap, all logged under tag `VEXOR`.
-- Manifest: AutoPilotService registered, exported, foreground service type specialUse.
+- Manifest: AutoPilotService registered, not exported, foreground service type specialUse.
+  It runs only when the start intent carries `com.vexor.chessoverlay.START_PILOT`; any other
+  start is refused and logged, and it never restarts itself.
 
 ## Start it
-    adb shell am start-foreground-service -n com.vexor.chessoverlay/.AutoPilotService \
-        --es side white --ei movetime 1200
+    adb shell am start-foreground-service -a com.vexor.chessoverlay.START_PILOT \
+        -n com.vexor.chessoverlay/.AutoPilotService --es side white --ei movetime 1200
     adb logcat -s VEXOR
+
+Add `--ez dumpcapture true` to that start command if you want the pilot to save its own
+full-screen capture to files/pilot-shot.png whenever the model finds no board. It is off by
+default because it writes whatever is on the display into app storage.
 
 ## Known gaps
 - No opening book or Syzygy tablebases yet (Stockfish only).

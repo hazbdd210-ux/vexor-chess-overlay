@@ -78,6 +78,10 @@ class AutoPilotService : Service() {
     private var minAgreement = 1f
     private var badBoards = 0
     private var lastShotSave = 0L
+    // true only when the frame being played came out of the model, not the template reader
+    @Volatile private var frameFromModel = false
+    // writing full-screen captures to app storage is opt-in, never on by default
+    private var dumpCapture = false
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     /**
@@ -181,6 +185,8 @@ class AutoPilotService : Service() {
             }.start()
             return START_NOT_STICKY
         }
+        dumpCapture = intent.getBooleanExtra("dumpcapture", false)
+        armWatchdog()
         val side = intent?.getStringExtra("side")
         if (side != null) { myWhite = side != "black"; viewFlipped = !myWhite }
         val mt = intent?.getIntExtra("movetime", 0) ?: 0
@@ -196,6 +202,9 @@ class AutoPilotService : Service() {
     override fun onDestroy() {
         releaseScreenOn()
         running = false
+        // asked to stop, so the watchdog must not report it as a death
+        try { prefs().edit().putBoolean("pilotActive", false).apply() } catch (_: Exception) {}
+        disarmWatchdog()
         try { scope.cancel() } catch (_: Exception) {}
         // the engine lock must never be taken on the main thread
         val sf = stockfish
@@ -203,6 +212,28 @@ class AutoPilotService : Service() {
         Thread { try { sf?.stop() } catch (_: Exception) {} }.start()
         super.onDestroy()
     }
+
+    /** A run that dies without being stopped leaves the board to the opponent; say so out loud. */
+    private fun armWatchdog() {
+        try {
+            prefs().edit().putBoolean("pilotActive", true).apply()
+            val am = getSystemService(android.app.AlarmManager::class.java)
+            val every = 15 * 60 * 1000L
+            am.setInexactRepeating(
+                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + every, every, watchdogIntent()
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun disarmWatchdog() {
+        try { getSystemService(android.app.AlarmManager::class.java).cancel(watchdogIntent()) } catch (_: Exception) {}
+    }
+
+    private fun watchdogIntent(): PendingIntent = PendingIntent.getBroadcast(
+        this, 0, Intent(this, PilotWatchdogReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun notif(text: String): Notification {
         val pi = PendingIntent.getActivity(
@@ -534,17 +565,20 @@ class AutoPilotService : Service() {
                         Log.w(TAG, "onnx: no board in view (" + (sc?.inView ?: -1f) + ")")
                         // keep the pilot's own view of the screen: the adb screenshot reads fine, so
                         // if the pilot sees something else we need to see what it is
-                        if (System.currentTimeMillis() - lastShotSave > 3000) {
+                        if (dumpCapture && System.currentTimeMillis() - lastShotSave > 3000) {
                             lastShotSave = System.currentTimeMillis()
                             try {
-                                java.io.FileOutputStream(java.io.File(filesDir, "pilot-shot.png")).use { out ->
+                                val ok = java.io.FileOutputStream(java.io.File(filesDir, "pilot-shot.png")).use { out ->
                                     bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                                 }
-                                logLine("saved the pilot's own capture (" + bmp.width + "x" + bmp.height + ") to files/pilot-shot.png")
+                                if (ok) logLine("saved the pilot's own capture (" + bmp.width + "x" + bmp.height + ") to files/pilot-shot.png")
+                                else logLine("the capture could not be encoded (compress returned false)")
                             } catch (t: Throwable) { logLine("could not save the capture: " + t.message) }
                         }
                     }
                 }
+
+                frameFromModel = onnxScan != null
 
                 // the board rect always comes from the image: on a timer, and again after any failed read
                 if (onnxScan == null && (rect == null || System.currentTimeMillis() - lastRectDetect > 60000)) {
@@ -1159,7 +1193,10 @@ class AutoPilotService : Service() {
         val tr = to / 8; val tc = to % 8
         // our board is normalised White at the bottom; when the game is drawn from Black's side
         // every square sits half a turn away on the screen
-        val screenWhite = if (onnxReady) screenWhiteAtBottom else myWhite
+        // the orientation must match the frame the move was read from: the model reports the
+        // side at the bottom, the template reader does not, and a stale orientation taps
+        // mirrored squares on a Black game
+        val screenWhite = if (frameFromModel) screenWhiteAtBottom else myWhite
         val sfr = if (screenWhite) fr else 7 - fr
         val sfc = if (screenWhite) fc else 7 - fc
         val str = if (screenWhite) tr else 7 - tr
