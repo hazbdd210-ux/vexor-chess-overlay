@@ -1,4 +1,4 @@
-crw-rw---- 1 root kvm 10, 232 Jan  1 05:23 /dev/kvm
+crw-rw---- 1 root kvm 10, 232 Jan  1 05:38 /dev/kvm
 uid=1001(runner) gid=1001(runner) groups=1001(runner),4(adm),100(users),112(docker),999(systemd-journal)
 4
 ProbeKVM: This user doesn't have permissions to use KVM (/dev/kvm).
