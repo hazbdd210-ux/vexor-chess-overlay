@@ -331,10 +331,15 @@ object BoardReader {
                 var best = '?'
                 var bs = -1e9f
                 for (pi in 0 until 12) {
-                    val tmpl = t[pi * 2 + par]
-                    var s = 0f
-                    for (i in v.v.indices) s += v.v[i] * tmpl[i]
-                    if (s > bs) { bs = s; best = PIECES[pi] }
+                    // a start position only shows each piece on one square colour, and the other
+                    // parity is filled from it: on a textured skin that reads a queen on the wrong
+                    // colour as a knight. Score against both parities and keep the better one.
+                    for (pp in 0 until 2) {
+                        val tmpl = t[pi * 2 + pp]
+                        var s = 0f
+                        for (i in v.v.indices) s += v.v[i] * tmpl[i]
+                        if (s > bs) { bs = s; best = PIECES[pi] }
+                    }
                 }
                 sb.append(best)
                 if (bs < minScore) minScore = bs
