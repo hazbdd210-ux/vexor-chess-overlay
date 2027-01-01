@@ -291,7 +291,16 @@ object ChessEngine {
             }
         }
         if (minors <= 1) return true
-        return minors == 2 && bishopsWhite == 1 && bishopsBlack == 1
+        if (minors != 2 || bishopsWhite != 1 || bishopsBlack != 1) return false
+        // K+B v K+B is only dead when the bishops are on the SAME colour squares
+        var w = -1
+        var bl = -1
+        for (i in 0 until 64) {
+            val c = s.board[i]
+            if (c == 'B') w = (i / 8 + i % 8) % 2
+            if (c == 'b') bl = (i / 8 + i % 8) % 2
+        }
+        return w >= 0 && w == bl
     }
 
     /** Draw by the fifty-move rule (100 half-moves without a pawn move or capture). */

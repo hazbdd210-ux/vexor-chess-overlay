@@ -310,14 +310,9 @@ class AutoPilotService : Service() {
     private fun deriveSideFromBoard(raw: String): Boolean {
         if (raw == START_BOARD) return true
         if (raw == START_BOARD.reversed()) return false
-        var white = 0
-        var black = 0
-        for (i in 48 until 64) {
-            val c = raw.getOrElse(i) { '.' }
-            if (c.isUpperCase()) white++ else if (c != '.') black++
-        }
-        if (white == black) return myWhite
-        return white > black
+        // mid-game boards cannot decide the side: an endgame can have more of one colour near the
+        // player and that would flip the side and make every later read unprovable
+        return myWhite
     }
 
     /** First read of the session: the only time a position is taken on trust. */
