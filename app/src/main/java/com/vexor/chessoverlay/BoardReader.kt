@@ -158,7 +158,7 @@ object BoardReader {
         if (minScore < 0.85f) {
             android.util.Log.i("VEXOR", "low-confidence read minScore=" + minScore + " board=" + board)
         }
-        if (weak > 0) {
+        if (weak >= 2) {   // one uncertain square is survivable; two mean the read is unreliable
             android.util.Log.w("VEXOR", "reject board (confidence: " + weak + " squares below " + MIN_PIECE_SCORE + ", minScore=" + minScore + "): " + board)
             return null
         }
