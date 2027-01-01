@@ -715,6 +715,16 @@ class AutoPilotService : Service() {
 
                 // the picker garbles the read the moment the from-to tap lands: choose the piece
                 // here, before those reads are allowed to look like a desync
+                // once the queen is chosen the board reads the promoted position, which is still
+                // promoPending: without this check the tap branch would fire again at the opponent
+                if (promoPending && pendingMove != null) {
+                    val after = ChessEngine.applyUci(state, pendingMove!!)
+                    if (after != null && boardStr(after) == board) {
+                        logLine("promotion already landed: " + pendingMove)
+                        promoPending = false
+                        promoTries = 0
+                    }
+                }
                 if (promoPending && promoTries >= 5) {
                     // five tries and the piece never appeared: this is the stuck path, not a new move
                     stuckTotal++
