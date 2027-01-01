@@ -424,10 +424,17 @@ class AutoPilotService : Service() {
                         // a textured skin: let the start position find the board and teach the pieces
                         val scan = BoardReader.calibrateScan(px0, w0, h0)
                         if (scan != null) {
-                            rect = scan.first
                             BoardReader.setLearned(scan.second)
+                            val check = BoardReader.read(px0, w0, h0, scan.first)
+                            if (check == null || !isStartBoard(check.board)) {
+                                BoardReader.setLearned(null)
+                                logLine("calibration self-check failed on the scan (" + (check?.board ?: "null") + ")")
+                                delay(400)
+                                continue
+                            }
+                            rect = scan.first
                             saveLearnedToDisk(scan.second)
-                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (templates learned)")
+                            logLine("CALIBRATED on a new skin: board at " + scan.first + " (verified, saved)")
                             delay(300)
                             continue
                         }
@@ -447,9 +454,17 @@ class AutoPilotService : Service() {
                     // an unknown board skin: if this is the start position, learn its pieces right here
                     val cal = BoardReader.calibrate(px, w, h, rect!!)
                     if (cal != null) {
+                        // self-check: the learned set must read the start position back exactly
                         BoardReader.setLearned(cal)
+                        val check = BoardReader.read(px, w, h, rect!!)
+                        if (check == null || !isStartBoard(check.board)) {
+                            BoardReader.setLearned(null)
+                            logLine("calibration self-check failed (" + (check?.board ?: "null") + "), not using it")
+                            delay(400)
+                            continue
+                        }
                         saveLearnedToDisk(cal)
-                        logLine("CALIBRATED templates from the start position on this skin (saved)")
+                        logLine("CALIBRATED templates from the start position on this skin (verified, saved)")
                         delay(300)
                         continue
                     }
