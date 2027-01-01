@@ -605,17 +605,12 @@ class AutoPilotService : Service() {
                     bmp.recycle()
                     rd = BoardReader.read(px, w, h, rect!!)
                 }
-                // a result dialog covers the board, which is exactly when the confidence gate
-                // refuses a read: poll the tree first, it costs nothing and it is the only thing
-                // that can see a finished game
-                if (onnxScan != null) {
-                    readCount++
-                    if (readCount % 5 == 0 && handleResultDialog(acc)) { delay(2500); continue }
-                }
                 // every tap is gated on how sure the reader is about every square
                 if (onnxScan != null && rd != null && (rd.minScore < 0.80f || onnxScan.agreement < 0.85f) && !promoPending) {
                     lowConf++
                     Log.w(TAG, "onnx doubtful read conf=" + rd.minScore + " agreement=" + onnxScan.agreement + " (" + lowConf + ") board=" + rd.board)
+                    // the board is not usable, which is exactly the state a result dialog leaves
+                    if (lowConf % 3 == 1 && handleResultDialog(acc)) { delay(2500); continue }
                     if (lowConf >= 10) {
                         logLine("onnx: ten doubtful reads in a row - re-anchoring from a fresh read")
                         lowConf = 0
@@ -1029,6 +1024,12 @@ class AutoPilotService : Service() {
         // a button alone is not a result: the aborted-game and setup screens also have one
         // only a dialog that offers Rematch is a result dialog; loose text elsewhere is not proof
         val dlg = rematch ?: return false
+        // a button that says "rematch" is not a result: the wording has to be there too, in the
+        // same window, or a live game tree with a rematch-like node would end a game that is going
+        if (verdict == "UNKNOWN") {
+            Log.i(TAG, "dialog-like button \"" + dlg.second + "\" but no verdict in the tree - ignoring")
+            return false
+        }
         if (!resultWritten) {
             logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
             writeResult(verdict, "result dialog: " + dlg.second)

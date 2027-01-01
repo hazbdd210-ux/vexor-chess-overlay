@@ -67,7 +67,37 @@ object OnnxBoardReader {
         val e = env ?: return null
         val fs = finder ?: return null
         val rs = reader ?: return null
-        // 1. first look: the whole image, padded to a square with a margin
+        // a live online game draws the board lower than a bot game does, with player cards and
+        // clocks above it, so try a few crops and keep the one the finder is surest about
+        var corners: FloatArray? = null
+        var present = 0f
+        var bestCorners: FloatArray? = null
+        var bestPresent = -1f
+        for (cand in listOf(
+            floatArrayOf(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat()),
+            floatArrayOf(0f, bmp.height * 0.15f, bmp.width.toFloat(), bmp.height.toFloat()),
+            floatArrayOf(0f, bmp.height * 0.30f, bmp.width.toFloat(), bmp.height * 0.95f),
+            floatArrayOf(0f, bmp.height * 0.10f, bmp.width.toFloat(), bmp.height * 0.78f)
+        )) {
+            val cw = (cand[2] - cand[0]).toInt().coerceAtLeast(64)
+            val ch = (cand[3] - cand[1]).toInt().coerceAtLeast(64)
+            val crop = Bitmap.createBitmap(bmp, cand[0].toInt(), cand[1].toInt(), cw, ch)
+            val res = lookTwice(crop, e, fs)
+            crop.recycle()
+            if (res != null) {
+                val cc = res.first
+                for (i in 0 until 4) { cc[i * 2] += cand[0]; cc[i * 2 + 1] += cand[1] }
+                if (res.second > bestPresent) { bestPresent = res.second; bestCorners = cc }
+            }
+        }
+        corners = bestCorners
+        present = bestPresent
+        val c = corners ?: return null
+        return finishScan(e, rs, bmp, c, present)
+    }
+
+    /** Two finder looks on one image: the corners in that image's pixels, and how sure it is. */
+    private fun lookTwice(bmp: Bitmap, e: OrtEnvironment, fs: OrtSession): Pair<FloatArray, Float>? {
         var centre = doubleArrayOf((bmp.width - 1) / 2.0, (bmp.height - 1) / 2.0)
         var side = maxOf(bmp.width, bmp.height) * 1.12
         var corners: FloatArray? = null
@@ -94,7 +124,11 @@ object OnnxBoardReader {
             centre = doubleArrayOf((lowX + highX) / 2.0, (lowY + highY) / 2.0)
             side = maxOf(highX - lowX, highY - lowY, 8f) * 1.35
         }
-        val c = corners ?: return null
+        val cc = corners ?: return null
+        return Pair(cc, present)
+    }
+
+    private fun finishScan(e: OrtEnvironment, rs: OrtSession, bmp: Bitmap, c: FloatArray, present: Float): Scan? {
         // 3. cut the board out
         val crop = rectify(bmp, c)
         // 4. read it four ways
