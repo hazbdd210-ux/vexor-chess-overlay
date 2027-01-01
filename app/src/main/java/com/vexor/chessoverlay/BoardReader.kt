@@ -194,19 +194,30 @@ object BoardReader {
      * the two rows at each end full, the four rows between empty.
      */
     fun calibrate(pixels: IntArray, w: Int, h: Int, rect: Rect): Array<FloatArray>? {
-        val out = arrayOfNulls<FloatArray>(24)
+        // occupancy is judged by the gap between the 32 most textured squares and the rest,
+        // not by a fixed threshold: on a textured skin empty squares also carry grain.
+        val norms = FloatArray(64)
+        val vs = arrayOfNulls<FloatArray>(64)
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val v = descriptor(pixels, w, h, rect, r, c) ?: return null
-                val occupied = v.norm >= OCC_THRESHOLD
-                val expected = START[r * 8 + c] != '.'
-                if (occupied != expected) return null
-                if (occupied) {
-                    val pi = PIECES.indexOf(START[r * 8 + c])
-                    if (pi < 0) return null
-                    val slot = pi * 2 + (r + c) % 2
-                    if (out[slot] == null) out[slot] = v.v
-                }
+                norms[r * 8 + c] = v.norm
+                vs[r * 8 + c] = v.v
+            }
+        }
+        val sorted = norms.sortedArrayDescending()
+        if (sorted[31] < sorted[32] * 1.15f) return null
+        val thr = (sorted[31] + sorted[32]) / 2f
+        val out = arrayOfNulls<FloatArray>(24)
+        for (i in 0 until 64) {
+            val occupied = norms[i] >= thr
+            val expected = START[i] != '.'
+            if (occupied != expected) return null
+            if (expected) {
+                val pi = PIECES.indexOf(START[i])
+                if (pi < 0) return null
+                val slot = pi * 2 + ((i / 8) + (i % 8)) % 2
+                if (out[slot] == null) out[slot] = vs[i]
             }
         }
         for (pi in 0 until 12) {
@@ -215,27 +226,6 @@ object BoardReader {
             }
         }
         return Array(24) { out[it] ?: return null }
-    }
-
-    /**
-     * When the board cannot be found by colour (textured skins), sweep the expected band and let the
-     * start-position structure find it: the board is full width, so sq = w/8, and the top is somewhere
-     * in the upper third. Returns the rect and the templates together.
-     */
-    fun calibrateScan(pixels: IntArray, w: Int, h: Int): Pair<Rect, Array<FloatArray>>? {
-        val sq = w / 8f
-        val from = (h * 0.20f).toInt()
-        val to = (h * 0.42f).toInt()
-        var y = from
-        while (y <= to) {
-            val r = Rect(0f, y.toFloat(), sq)
-            if (y + 8 * sq <= h) {
-                val cal = calibrate(pixels, w, h, r)
-                if (cal != null) return Pair(r, cal)
-            }
-            y += 2
-        }
-        return null
     }
 
     /** Reject impossible positions: a misread board must never drive a tap. */
