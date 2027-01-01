@@ -1,0 +1,105 @@
+name: pilotstart
+
+# Proof that the pilot only starts when it is asked to:
+# 1. launch the app and wait 60 seconds - the log must NOT contain "autopilot start"
+# 2. ask for it explicitly with the START action - the log MUST contain it
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/pilotstart.yml'
+      - 'app/src/main/java/com/vexor/chessoverlay/AutoPilotService.kt'
+
+jobs:
+  pilotstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk || true
+          df -h
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Build debug APK with the x86_64 slice
+        run: ./gradlew --no-daemon :app:assembleDebug -PemuAbi
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || true
+
+      - name: Launch the app and then ask for the pilot
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            set -x
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -W -n com.vexor.chessoverlay/.MainActivity
+            sleep 60
+            adb logcat -d -s VEXOR:V > unasked-log.txt 2>&1 || true
+            echo '---- after 60s with the app open, autopilot lines ----'
+            grep 'autopilot start' unasked-log.txt || echo 'NONE (good)'
+            adb logcat -c
+            adb shell am start-foreground-service -a com.vexor.chessoverlay.START_PILOT -n com.vexor.chessoverlay/.AutoPilotService --ei movetime 1500
+            sleep 12
+            adb logcat -d -s VEXOR:V > asked-log.txt 2>&1 || true
+            echo '---- after an explicit START action, autopilot lines ----'
+            grep 'autopilot start' asked-log.txt || echo 'NONE (bad)'
+
+      - name: Report the answer
+        if: always()
+        run: |
+          set -uo pipefail
+          {
+            echo "## Does the pilot start by itself?"
+            echo ""
+            echo "Without a request (app launched, 60s):"
+            echo '```'
+            grep -E 'autopilot start|pilot start refused' unasked-log.txt 2>/dev/null || echo 'no pilot line at all'
+            echo '```'
+            echo "With an explicit START action:"
+            echo '```'
+            grep -E 'autopilot start|pilot start refused' asked-log.txt 2>/dev/null || echo 'no pilot line at all'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q 'autopilot start' unasked-log.txt 2>/dev/null; then
+            echo "::error::the pilot started without being asked"
+            exit 1
+          fi
+          if ! grep -q 'autopilot start' asked-log.txt 2>/dev/null; then
+            echo "::error::the pilot did not start when asked with the START action"
+            exit 1
+          fi
+          echo "OK: silent until asked, then starts"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilotstart-logs
+          path: |
+            unasked-log.txt
+            asked-log.txt
+          if-no-files-found: warn
+          retention-days: 14

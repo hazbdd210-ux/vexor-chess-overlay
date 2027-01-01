@@ -28,6 +28,8 @@ class AutoPilotService : Service() {
 
     companion object {
         const val TAG = "VEXOR"
+        /** The only way the pilot may start: an explicit request carrying this action. */
+        const val ACTION_START = "com.vexor.chessoverlay.START_PILOT"
         private const val CH = "vexor_autopilot"
         private const val NID = 9003
         @Volatile var running = false
@@ -148,6 +150,14 @@ class AutoPilotService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NID, notif("VEXOR auto pilot running"))
+        // nothing starts the pilot by itself: not a reboot, not a sticky restart, not another app
+        // reaching this exported service. Only an explicit START request runs a game.
+        if (intent?.action != ACTION_START) {
+            logLine("pilot start refused: no " + ACTION_START + " action")
+            try { stopForeground(true) } catch (_: Throwable) {}
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // the side is derived from the board at anchor time; the extra is only a debug override
         // a debug hook: read image files with the model and log the placement, no pilot loop
         val selftest = intent?.getStringExtra("selftest")
@@ -169,7 +179,7 @@ class AutoPilotService : Service() {
                     logLine("SELFTEST done")
                 } catch (t: Throwable) { logLine("SELFTEST failed: " + t.message) }
             }.start()
-            return START_STICKY
+            return START_NOT_STICKY
         }
         val side = intent?.getStringExtra("side")
         if (side != null) { myWhite = side != "black"; viewFlipped = !myWhite }
@@ -180,7 +190,7 @@ class AutoPilotService : Service() {
             holdScreenOn()
             scope.launch { watchdog() }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
