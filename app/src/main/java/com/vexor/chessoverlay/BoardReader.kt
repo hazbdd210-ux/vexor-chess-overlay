@@ -41,6 +41,29 @@ object BoardReader {
     private var learned: Array<FloatArray>? = null
 
     fun setLearned(t: Array<FloatArray>?) { learned = t }
+
+    /** Serialise a learned set so it survives a restart: magic, header, then 24 float32 patches. */
+    fun encode(t: Array<FloatArray>): ByteArray {
+        val bb = java.nio.ByteBuffer.allocate(20 + 24 * N * N * 3 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("VXPT1\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1))
+        bb.putInt(N); bb.putInt(N); bb.putInt(3)
+        for (k in 0 until 24) for (f in t[k]) bb.putFloat(f)
+        return bb.array()
+    }
+
+    fun decode(b: ByteArray): Array<FloatArray>? {
+        try {
+            if (b.size < 20 + 24 * N * N * 3 * 4) return null
+            val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            val magic = ByteArray(8); bb.get(magic)
+            if (String(magic, Charsets.ISO_8859_1) != "VXPT1\u0000\u0000\u0000") return null
+            if (bb.int != N) return null
+            bb.int; bb.int
+            val out = Array(24) { FloatArray(N * N * 3) }
+            for (k in 0 until 24) for (i in 0 until N * N * 3) out[k][i] = bb.float
+            return out
+        } catch (_: Exception) { return null }
+    }
     fun hasLearned(): Boolean = learned != null
 
     fun ensureTemplates(ctx: Context) {

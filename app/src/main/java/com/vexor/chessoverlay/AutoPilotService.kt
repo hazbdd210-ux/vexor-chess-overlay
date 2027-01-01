@@ -98,6 +98,7 @@ class AutoPilotService : Service() {
     override fun onCreate() {
         super.onCreate()
         loadPrefs()
+        loadLearnedFromDisk()
         createChannel()
         addKeepScreenOn()
     }
@@ -327,6 +328,23 @@ class AutoPilotService : Service() {
         logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
     }
 
+    private fun learnedFile() = java.io.File(filesDir, "pieces_learned.bin")
+
+    /** A calibrated set is kept on disk so the next game on the same skin needs no start position. */
+    private fun saveLearnedToDisk(t: Array<FloatArray>) {
+        try { learnedFile().writeBytes(BoardReader.encode(t)) } catch (e: Exception) { logLine("could not save the learned set: " + e.message) }
+    }
+
+    private fun loadLearnedFromDisk() {
+        try {
+            val f = learnedFile()
+            if (!f.exists()) return
+            val t = BoardReader.decode(f.readBytes()) ?: return
+            BoardReader.setLearned(t)
+            logLine("loaded the learned template set from disk (" + f.length() + " bytes)")
+        } catch (_: Exception) {}
+    }
+
     private fun prefs() = getSharedPreferences("vexor", MODE_PRIVATE)
     private fun savePrefs() {
         try { prefs().edit().putBoolean("myWhite", myWhite).putLong("moveTime", moveTimeMs).apply() } catch (_: Exception) {}
@@ -403,6 +421,7 @@ class AutoPilotService : Service() {
                         if (scan != null) {
                             rect = scan.first
                             BoardReader.setLearned(scan.second)
+                            saveLearnedToDisk(scan.second)
                             logLine("CALIBRATED on a new skin: board at " + scan.first + " (templates learned)")
                             delay(300)
                             continue
@@ -424,7 +443,8 @@ class AutoPilotService : Service() {
                     val cal = BoardReader.calibrate(px, w, h, rect!!)
                     if (cal != null) {
                         BoardReader.setLearned(cal)
-                        logLine("CALIBRATED templates from the start position on this skin")
+                        saveLearnedToDisk(cal)
+                        logLine("CALIBRATED templates from the start position on this skin (saved)")
                         delay(300)
                         continue
                     }
