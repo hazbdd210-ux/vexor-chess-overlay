@@ -1,7 +1,7 @@
 # Emulator proof run
 
-- run: `53136709205` attempt `1`
-- commit: `bac9674b77e780418f4270d0f8f1c6f94e0e9cd5`
+- run: `53137299105` attempt `1`
+- commit: `351553a689d3fbb874c799a7b0143bcab0a7b82e`
 - runner image: `ubuntu26` (`Linux`)
 - system image: `system-images;android-30;google_apis;x86_64`
 - app: `com.vexor.chessoverlay` activity `com.vexor.chessoverlay/.MainActivity`
@@ -16,10 +16,10 @@
 - Android release/sdk: 11/30/
 - `adb install -r`: Success
 - `adb shell am start -W -n com.vexor.chessoverlay/.MainActivity`: Status: ok
-- resumed activity: `mResumedActivity: ActivityRecord{1ba36e6 u0 com.vexor.chessoverlay/.MainActivity t9}`
-- screenshot: `screenshots/01-main.png` (228011 bytes)
+- resumed activity: `mResumedActivity: ActivityRecord{e60a750 u0 com.vexor.chessoverlay/.MainActivity t9}`
+- screenshot: `screenshots/01-main.png` (229433 bytes)
 - Start tapped at the centre of its real uiautomator bounds: `TAP_START label='Start (Show 3 Buttons)' centre=(540,1470)`
-- screenshot: `screenshots/02-after-start.png` (195835 bytes)
+- screenshot: `screenshots/02-after-start.png` (196745 bytes)
 - screenshot: `screenshots/06-chrome-not-chesscom.png` (Chrome never showed chess.com)
 - last Chrome UI dump: `ui-chrome.xml`
 
