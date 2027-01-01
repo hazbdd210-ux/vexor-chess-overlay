@@ -20,6 +20,9 @@ Status: built and validated on real screenshots; not yet installed on the phone.
   start is refused and logged, and it never restarts itself.
 
 ## Start it
+
+From the app: open the overlay and press **Auto**. It starts the same pilot the service runs -
+the model reads the board, so there is nothing to calibrate. **Stop** stops it.
     adb shell am start-foreground-service -a com.vexor.chessoverlay.START_PILOT \
         -n com.vexor.chessoverlay/.AutoPilotService --es side white --ei movetime 1200
     adb logcat -s VEXOR

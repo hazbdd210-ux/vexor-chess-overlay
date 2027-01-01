@@ -340,14 +340,24 @@ class OverlayService : Service() {
         btnSyncTurn.setOnClickListener { currentState.whiteToMove = mySideWhite; statusTv?.text = "Turn set to ${turnName()}"; updateUi() }
 
         btnAutoPlay.setOnClickListener {
+            // one AUTO path for everyone: the button starts the same pilot the service runs,
+            // with the model reading the board. No manual A8/H1 calibration, and no second
+            // capture loop in the overlay fighting the service's screenshots.
             if (AutoPilotService.running) {
-                toast("The auto pilot is running. Stop it first.")
+                toast("The auto pilot is already running.")
                 return@setOnClickListener
             }
-            mode = Mode.AUTO
-            startLoop()
-            statusTv?.text = "AUTO: will read board, think, and tap my moves."
-            toast("Auto mode ON")
+            mode = Mode.STOPPED
+            loopJob?.cancel(); calcJob?.cancel()
+            try {
+                val svc = Intent(this, AutoPilotService::class.java).setAction(AutoPilotService.ACTION_START)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
+                statusTv?.text = "AUTO: the pilot is reading the board and playing your moves."
+                toast("Auto pilot started")
+            } catch (t: Throwable) {
+                statusTv?.text = "Could not start the pilot: " + t.message
+                toast("Could not start the pilot")
+            }
             updateUi()
         }
         btnGuide.setOnClickListener {
@@ -360,8 +370,10 @@ class OverlayService : Service() {
         btnStopMode.setOnClickListener {
             mode = Mode.STOPPED
             loopJob?.cancel(); calcJob?.cancel()
-            statusTv?.text = "Stopped."
-            toast("Stopped")
+            val wasPilot = AutoPilotService.running
+            try { stopService(Intent(this, AutoPilotService::class.java)) } catch (_: Exception) {}
+            statusTv?.text = if (wasPilot) "Stopped the pilot." else "Stopped."
+            toast(if (wasPilot) "Pilot stopped" else "Stopped")
             updateUi()
         }
 
