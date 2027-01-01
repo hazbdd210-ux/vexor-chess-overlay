@@ -771,8 +771,10 @@ class AutoPilotService : Service() {
         val t = treeText(acc).lowercase()
         return when {
             t.contains("you beat") || t.contains("you won") || t.contains("victory") -> "WIN"
-            t.contains("you lost") || t.contains("you lose") || t.contains("defeat") -> "LOSS"
+            t.contains("you lost") || t.contains("you lose") || t.contains("you resigned") -> "LOSS"
             t.contains("draw") || t.contains("stalemate") || t.contains("insufficient") -> "DRAW"
+            // chess.com also words it as "<bot> won by checkmate" / "resigned" / "defeat"
+            t.contains(" won ") || t.contains("resigned") || t.contains("defeat") || t.contains("by checkmate") -> "LOSS"
             else -> "UNKNOWN"
         }
     }
