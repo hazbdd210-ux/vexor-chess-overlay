@@ -92,6 +92,9 @@ object OnnxBoardReader {
         }
         corners = bestCorners
         present = bestPresent
+        // a real board comes back at 1.000 and a board hidden behind a dialog at about 0.57:
+        // the crop search must not turn a refusal into a guess
+        if (bestPresent < 0.85f) return null
         val c = corners ?: return null
         return finishScan(e, rs, bmp, c, present)
     }
