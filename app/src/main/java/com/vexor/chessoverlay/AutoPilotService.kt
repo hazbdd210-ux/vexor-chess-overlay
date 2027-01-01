@@ -68,6 +68,7 @@ class AutoPilotService : Service() {
     private var viewFlipped = false
     private var onnxReady = false
     private var onnxSide: Boolean? = null
+    private var lowConf = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -347,9 +348,10 @@ class AutoPilotService : Service() {
         val derived = onnxSide ?: deriveSideFromBoard(raw)
         if (derived != myWhite) logLine("side derived from the board: " + (if (derived) "white" else "black"))
         myWhite = derived
-        viewFlipped = !myWhite
+        viewFlipped = onnxSide == null && !myWhite
         savePrefs()
-        val b = if (viewFlipped) raw.reversed() else raw
+        // the model hands back a board with White at the bottom already; only the template read needs turning
+        val b = if (onnxSide == null && viewFlipped) raw.reversed() else raw
         resyncFrom(b, myWhite)
         logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
     }
@@ -538,10 +540,19 @@ class AutoPilotService : Service() {
                 }
                 // every tap is gated on how sure the reader is about every square
                 if (onnxScan != null && rd != null && rd.minScore < 0.80f) {
-                    Log.w(TAG, "onnx low confidence " + rd.minScore + " board=" + rd.board)
+                    lowConf++
+                    Log.w(TAG, "onnx low confidence " + rd.minScore + " (" + lowConf + ") board=" + rd.board)
+                    if (lowConf >= 10) {
+                        logLine("onnx: ten doubtful reads in a row, giving up on this game (" + rd.board + ")")
+                        writeResult("UNKNOWN", "onnx low confidence")
+                        gameOverBoard = ""
+                        gameOver = true
+                        lowConf = 0
+                    }
                     delay(400)
                     continue
                 }
+                lowConf = 0
                 if (rd == null && onnxScan == null) {
                     // an unknown board skin: if this is the start position, learn its pieces right here
                     val cal = BoardReader.calibrate(px, w, h, rect!!)
@@ -596,7 +607,7 @@ class AutoPilotService : Service() {
                 }
                 nullSince = 0L; nullCount = 0
                 // chess.com draws the board from our own side, so a Black game reads 180-rotated
-                val board = if (viewFlipped) rd.board.reversed() else rd.board
+                val board = if (onnxScan == null && viewFlipped) rd.board.reversed() else rd.board
                 if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }
                 if (board != lastBoard) {
                     lastBoard = board
@@ -666,7 +677,7 @@ class AutoPilotService : Service() {
                     desync = 0
                     stuckSame = 0
                     state = proof.st
-                    BoardReader.reinforce(px, w, h, rect!!, board)
+                    if (onnxScan == null) BoardReader.reinforce(px, w, h, rect!!, board)
                     pendingMove = null
                     retaps = 0
                     idleSince = System.currentTimeMillis()
@@ -825,8 +836,8 @@ class AutoPilotService : Service() {
 
     /** Start of a new game: forget everything about the old one. */
     private fun resetForNewGame(rawBoard: String) {
-        myWhite = deriveSideFromBoard(rawBoard)
-        viewFlipped = !myWhite
+        myWhite = onnxSide ?: deriveSideFromBoard(rawBoard)
+        viewFlipped = onnxSide == null && !myWhite
         state = ChessEngine.startPos()
         state.whiteToMove = myWhite
         movesSoFar.clear()
@@ -983,16 +994,22 @@ class AutoPilotService : Service() {
         if (from < 0 || to < 0) { Log.e(TAG, "bad uci $uci"); return }
         val fr = from / 8; val fc = from % 8
         val tr = to / 8; val tc = to % 8
+        // our board is normalised White at the bottom; when the game is drawn from Black's side
+        // every square sits half a turn away on the screen
+        val sfr = if (myWhite) fr else 7 - fr
+        val sfc = if (myWhite) fc else 7 - fc
+        val str = if (myWhite) tr else 7 - tr
+        val stc = if (myWhite) tc else 7 - tc
         // chain the destination tap in the from-tap's completion so the two never race
-        acc.tapMove(r.cx(fc), r.cy(fr), r.cx(tc), r.cy(tr), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
+        acc.tapMove(r.cx(sfc), r.cy(sfr), r.cx(stc), r.cy(str), 220L) { ok -> Log.i(TAG, "tapMove $uci ok=$ok") }
         delay(500)
         if (uci.length > 4) {
             delay(700)
             logLine("PROMOTION $uci - picker expected")
             promoPending = true
             promoTries = 0
-            promoX = r.cx(tc)
-            promoY = r.cy(tr)
+            promoX = r.cx(stc)
+            promoY = r.cy(str)
         }
     }
 }

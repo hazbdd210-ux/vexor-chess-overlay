@@ -35,6 +35,7 @@ object OnnxBoardReader {
     private var finder: OrtSession? = null
     private var reader: OrtSession? = null
     private var loadError: String? = null
+    private val scratch = IntArray(VIEW * VIEW)
 
     fun isReady(): Boolean = finder != null && reader != null
     fun error(): String? = loadError
@@ -45,7 +46,7 @@ object OnnxBoardReader {
         return try {
             val e = OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions()
-            opts.setIntraOpNumThreads(2)
+            opts.setIntraOpNumThreads(1)
             val f = ctx.assets.open("boardfinder-v1-int8.onnx").readBytes()
             val r = ctx.assets.open("boardnet-v7-int8.onnx").readBytes()
             finder = e.createSession(f, opts)
@@ -72,6 +73,7 @@ object OnnxBoardReader {
         for (look in 0 until 2) {
             val view = window(bmp, centre, side)
             val input = tensor(e, view)
+            view.recycle()
             val out = fs.run(mapOf("image" to input))
             try {
                 val names = fs.outputNames
@@ -96,9 +98,11 @@ object OnnxBoardReader {
         // 4. read it four ways
         val batch = FloatArray(4 * 3 * VIEW * VIEW)
         for (k in 0 until 4) {
-            val turned = rotate90(crop, k)
+            val turned = if (k == 0) crop else rotate90(crop, k)
             fillTensor(turned, batch, k)
+            if (turned !== crop) turned.recycle()
         }
+        crop.recycle()
         val input = OnnxTensor.createTensor(e, FloatBuffer.wrap(batch), longArrayOf(4, 3, VIEW.toLong(), VIEW.toLong()))
         val out = rs.run(mapOf("image" to input))
         val probs = FloatArray(4 * 13 * 64)
@@ -254,7 +258,7 @@ object OnnxBoardReader {
 
     /** Writes one 256 x 256 image into `dst` at slot `slot` as 3 x 256 x 256, values 0..255. */
     private fun fillTensor(bmp: Bitmap, dst: FloatArray, slot: Int) {
-        val px = IntArray(VIEW * VIEW)
+        val px = scratch
         bmp.getPixels(px, 0, VIEW, 0, 0, VIEW, VIEW)
         val base = slot * 3 * VIEW * VIEW
         for (i in 0 until VIEW * VIEW) {
