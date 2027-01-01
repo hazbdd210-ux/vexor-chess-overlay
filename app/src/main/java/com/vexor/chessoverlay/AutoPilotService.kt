@@ -441,7 +441,11 @@ class AutoPilotService : Service() {
             return
         }
         val r = rect ?: return
-        val dy = (promoTries - 1).coerceIn(0, 3) * r.sq
+        // the picker is drawn from the promotion square towards the middle of the board, so a
+        // Black promotion near the bottom needs the strip going up, not down
+        val promoRow = ((promoY - r.y0) / r.sq).toInt().coerceIn(0, 7)
+        val dir = if (promoRow >= 4) -1 else 1
+        val dy = dir * (promoTries - 1).coerceIn(0, 3) * r.sq
         val x = promoX
         val y = promoY + dy
         logLine("promotion: no node, tapping slot " + promoTries + " at " + x.toInt() + "," + y.toInt())
@@ -653,6 +657,13 @@ class AutoPilotService : Service() {
                 }
                 // chess.com draws the board from our own side, so a Black game reads 180-rotated
                 val board = if (onnxScan == null && viewFlipped) rd.board.reversed() else rd.board
+                if (promoPending && board == lastBoard && promoTries < 5) {
+                    promoTries++
+                    logLine("promotion pending on the board - choosing the queen (try " + promoTries + ")")
+                    tapPromotion(acc)
+                    delay(900)
+                    continue
+                }
                 if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }
                 if (board != lastBoard) {
                     lastBoard = board
