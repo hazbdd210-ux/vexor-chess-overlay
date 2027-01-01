@@ -393,6 +393,7 @@ class AutoPilotService : Service() {
                         rect = r
                     } else if (rect == null) {
                         bmp.recycle()
+                        if (handleResultDialog(acc)) { delay(2500); continue }
                         Log.w(TAG, "no board on screen yet")
                         delay(700)
                         continue
@@ -415,25 +416,7 @@ class AutoPilotService : Service() {
                     if (nullSince == 0L) nullSince = System.currentTimeMillis()
                     nullCount++
                     // a result dialog covers the board at the end of a game: the tree still knows
-                    if (nullCount % 5 == 0) {
-                        val dlg = findButton(acc, ANY_START_RE)
-                        if (dlg != null) {
-                            val verdict = dialogVerdict(acc)
-                            if (!resultWritten) {
-                                logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
-                                writeResult(verdict, "result dialog: " + dlg.second)
-                            }
-                            gameOver = true
-                            gameOverBoard = ""
-                            if (System.currentTimeMillis() - lastStartTap > 9000) {
-                                lastStartTap = System.currentTimeMillis()
-                                logLine("pressing \"" + dlg.second + "\" to start the next game")
-                                acc.tap(dlg.first[0], dlg.first[1], 60L) { ok -> Log.i(TAG, "next-game tap ok=$ok") }
-                            }
-                            delay(2500)
-                            continue
-                        }
-                    }
+                    if (nullCount % 5 == 0 && handleResultDialog(acc)) { delay(2500); continue }
                     if (nullCount % 10 == 0) {
                         rect = null
                         lastRectDetect = 0L
@@ -718,6 +701,24 @@ class AutoPilotService : Service() {
             n.contentDescription?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
             for (i in 0 until n.childCount) collectText(n.getChild(i), sb, depth + 1)
         } catch (_: Exception) {}
+    }
+
+    /** True when the result dialog was found and handled (verdict written, next game pressed). */
+    private fun handleResultDialog(acc: AutoTapService): Boolean {
+        val dlg = findButton(acc, ANY_START_RE) ?: return false
+        val verdict = dialogVerdict(acc)
+        if (!resultWritten) {
+            logLine("game over from the dialog (\"" + dlg.second + "\") verdict=" + verdict)
+            writeResult(verdict, "result dialog: " + dlg.second)
+        }
+        gameOver = true
+        gameOverBoard = ""
+        if (System.currentTimeMillis() - lastStartTap > 9000) {
+            lastStartTap = System.currentTimeMillis()
+            logLine("pressing \"" + dlg.second + "\" to start the next game")
+            acc.tap(dlg.first[0], dlg.first[1], 60L) { ok -> Log.i(TAG, "next-game tap ok=$ok") }
+        }
+        return true
     }
 
     /** WIN / LOSS / DRAW from the dialog wording; UNKNOWN when it does not say. */
