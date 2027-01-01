@@ -1,6 +1,7 @@
 package com.vexor.chessoverlay
 
 import android.content.Context
+import android.util.Log
 import android.os.Build
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -25,6 +26,8 @@ class StockfishEngine(private val context: Context) {
     private var writer: BufferedWriter? = null
     private var reader: BufferedReader? = null
     private val ready = AtomicBoolean(false)
+    /** True between "go" and the bestmove line; if we bail out early the engine is still searching. */
+    private var searching = false
     private val lock = Any()
 
     fun isReady(): Boolean = ready.get() && process?.isAlive == true
@@ -32,6 +35,7 @@ class StockfishEngine(private val context: Context) {
     fun start(): Boolean {
         synchronized(lock) {
             if (isReady()) return true
+            if (process != null) stop()   // never leave an old, half-dead engine behind
             try {
                 val bin = ensureBinary() ?: return false
                 val pb = ProcessBuilder(bin.absolutePath)
@@ -76,6 +80,7 @@ class StockfishEngine(private val context: Context) {
             writer = null
             reader = null
             ready.set(false)
+            searching = false
         }
     }
 
@@ -92,7 +97,7 @@ class StockfishEngine(private val context: Context) {
         synchronized(lock) {
             if (!isReady()) return null
             try {
-                drain()
+                if (searching) drainStale() else drain()
                 val pos = if (fen.isNullOrBlank()) {
                     if (movesUci.isEmpty()) "position startpos" else "position startpos moves ${movesUci.joinToString(" ")}"
                 } else {
@@ -101,6 +106,7 @@ class StockfishEngine(private val context: Context) {
                 send(pos)
                 val go = if (depth > 0) "go depth $depth movetime $movetimeMs" else "go movetime $movetimeMs"
                 send(go)
+                searching = true
 
                 var best: String? = null
                 var ponder: String? = null
@@ -126,9 +132,18 @@ class StockfishEngine(private val context: Context) {
                     } else if (line.startsWith("bestmove")) {
                         val parts = line.split(Regex("\\s+"))
                         best = parts.getOrNull(1)?.takeIf { it != "(none)" && it != "0000" }
+                        searching = false
                         val pi = parts.indexOf("ponder")
                         ponder = if (pi >= 0) parts.getOrNull(pi + 1)?.takeIf { it != "0000" } else null
                         break
+                    }
+                }
+                if (best == null && searching) {
+                    val late = drainStale()
+                    if (late != null) {
+                        val parts = late.split(Regex("\\s+"))
+                        best = parts.getOrNull(1)?.takeIf { it != "(none)" && it != "0000" }
+                        Log.w("VEXOR", "late bestmove after stop: " + late)
                     }
                 }
                 return SFResult(best, ponder, scoreCp, mate, lastDepth, pv, lastInfo)
@@ -212,6 +227,23 @@ class StockfishEngine(private val context: Context) {
             if (line.contains(token)) return true
         }
         return false
+    }
+
+    /** Stop a search that is still running and swallow its bestmove so the next position/go is clean. */
+    private fun drainStale(): String? {
+        var bm: String? = null
+        try {
+            send("stop")
+            val r = reader ?: return null
+            val deadline = System.currentTimeMillis() + 2500
+            while (System.currentTimeMillis() < deadline) {
+                if (!r.ready()) { Thread.sleep(15); continue }
+                val line = r.readLine() ?: break
+                if (line.startsWith("bestmove")) { bm = line; break }
+            }
+        } catch (_: Exception) {}
+        searching = false
+        return bm
     }
 
     private fun drain() {

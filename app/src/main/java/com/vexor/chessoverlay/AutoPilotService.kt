@@ -54,6 +54,12 @@ class AutoPilotService : Service() {
     private var promoX = 0f
     private var promoY = 0f
     private var gameOver = false
+    private var resultWritten = false
+    private var gameOverBoard = ""
+    private var retaps = 0
+    private var lastStartTap = 0L
+    private var bmpW = 1080
+    private var bmpH = 2400
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,7 +103,7 @@ class AutoPilotService : Service() {
         if (mt > 0) moveTimeMs = mt.toLong()
         if (!running) {
             running = true
-            scope.launch { runLoop() }
+            scope.launch { watchdog() }
         }
         return START_STICKY
     }
@@ -217,6 +223,67 @@ class AutoPilotService : Service() {
         return best
     }
 
+    /** Keeps the pilot alive: if the loop ever dies, log it, show it and start it again. */
+    private suspend fun watchdog() {
+        while (running) {
+            try {
+                runLoop()
+            } catch (e: Throwable) {
+                logLine("WATCHDOG loop died: " + e.toString() + " | " + e.stackTraceToString().take(800))
+                setNotif("pilot error, restarting: " + (e.message ?: e.toString()))
+            }
+            if (!running) break
+            logLine("WATCHDOG restarting the pilot loop")
+            delay(3000)
+        }
+    }
+
+    private class Proof(val st: ChessEngine.State, val uci: String, val mine: Boolean)
+
+    /**
+     * The proof gate. A read may only move the game forward if the position it shows is reachable
+     * from the last confirmed position by exactly one legal move (ours if it is the pending move,
+     * otherwise the opponent's). Anything else is a misread and is ignored - never applied, never
+     * used to flip the turn.
+     */
+    private fun proveMove(read: String): Proof? {
+        val pending = pendingMove
+        if (pending != null) {
+            val ns = ChessEngine.applyUci(state, pending)
+            if (ns != null && boardStr(ns) == read) return Proof(ns, pending, true)
+        }
+        val hits = ArrayList<ChessEngine.Move>()
+        for (m in ChessEngine.legalMoves(state)) {
+            if (boardStr(ChessEngine.apply(state, m)) == read) hits.add(m)
+        }
+        if (hits.size > 1) { logLine("ambiguous read: " + hits.size + " legal moves fit, not acting"); return null }
+        if (hits.isEmpty()) return null
+        val m = hits[0]
+        return Proof(ChessEngine.apply(state, m), m.uci(), m.uci() == pending)
+    }
+
+    /** First read of the session: the only time a position is taken on trust. */
+    private fun anchorFrom(read: String) {
+        resyncFrom(read, myWhite)
+        logLine("anchor: " + ChessEngine.toFen(state) + " (we play " + (if (myWhite) "white" else "black") + ")")
+    }
+
+    /** Promotion choices come from the accessibility tree; the strip falls back to the file geometry. */
+    private fun tapPromotion(acc: AutoTapService) {
+        val node = findButton(acc, Regex("(?i)^(queen|promote to queen)$"))
+        if (node != null) {
+            logLine("promotion: tapping \"" + node.second + "\" from the accessibility tree")
+            acc.tap(node.first[0], node.first[1], 60L) { ok -> Log.i(TAG, "promo node ok=$ok") }
+            return
+        }
+        val r = rect ?: return
+        val dy = (promoTries - 1).coerceIn(0, 3) * r.sq
+        val x = promoX
+        val y = promoY + dy
+        logLine("promotion: no node, tapping slot " + promoTries + " at " + x.toInt() + "," + y.toInt())
+        acc.tap(x, y, 60L) { ok -> Log.i(TAG, "promo slot ok=$ok") }
+    }
+
     private suspend fun runLoop() {
         BoardReader.ensureTemplates(this)
         loadBook()
@@ -224,6 +291,7 @@ class AutoPilotService : Service() {
         var lastBoard = ""
         var stable = 0
         var desync = 0
+        var lastRectDetect = 0L
         while (currentCoroutineContext().isActive) {
             try {
                 val acc = AutoTapService.instance
@@ -243,17 +311,23 @@ class AutoPilotService : Service() {
                     delay(800)
                     continue
                 }
-                if (rect == null) {
-                    rect = BoardReader.detectRect(bmp)
-                    Log.i(TAG, "detected rect=$rect")
-                    if (rect == null) {
-                        detectFails++
-                        if (detectFails >= 8) {
-                            rect = BoardReader.Rect(0f, 715f, 135f)
-                            Log.w(TAG, "detection failed $detectFails times, using fallback rect=$rect")
-                        } else { bmp.recycle(); delay(1200); continue }
+                bmpW = bmp.width; bmpH = bmp.height
+
+                // the board rect always comes from the image: on a timer, and again after any failed read
+                if (rect == null || System.currentTimeMillis() - lastRectDetect > 60000) {
+                    lastRectDetect = System.currentTimeMillis()
+                    val r = BoardReader.detectRect(bmp)
+                    if (r != null) {
+                        if (rect != r) logLine("board rect=$r")
+                        rect = r
+                    } else if (rect == null) {
+                        bmp.recycle()
+                        Log.w(TAG, "no board on screen yet")
+                        delay(700)
+                        continue
                     }
                 }
+
                 val w = bmp.width
                 val h = bmp.height
                 val px = IntArray(w * h)
@@ -261,32 +335,22 @@ class AutoPilotService : Service() {
                 bmp.recycle()
                 val rd = BoardReader.read(px, w, h, rect!!)
                 if (rd == null) {
-                    if (promoPending && promoTries < 6) {
-                        // the promotion picker is covering the board: try each candidate slot
-                        val r3 = rect ?: BoardReader.Rect(0f, 715f, 135f)
-                        val cand = when (promoTries) {
-                            0 -> floatArrayOf(promoX, promoY - r3.sq * 0.6f)
-                            1 -> floatArrayOf(promoX, promoY - r3.sq * 1.2f)
-                            2 -> floatArrayOf(r3.x0 + r3.sq * 4f, r3.y0 + r3.sq * 7.5f)
-                            3 -> floatArrayOf(r3.x0 + r3.sq * 3f, r3.y0 + r3.sq * 7.5f)
-                            4 -> floatArrayOf(r3.x0 + r3.sq * 5f, r3.y0 + r3.sq * 7.5f)
-                            else -> floatArrayOf(promoX, promoY + r3.sq * 0.6f)
-                        }
+                    if (promoPending && promoTries < 5) {
                         promoTries++
-                        logLine("promo picker: tap candidate $promoTries at " + cand[0].toInt() + "," + cand[1].toInt())
-                        acc.tap(cand[0], cand[1], 60L) { ok -> Log.i(TAG, "promo cand ok=$ok") }
-                        delay(900)
+                        tapPromotion(acc)
+                        delay(800)
                         continue
                     }
                     if (nullSince == 0L) nullSince = System.currentTimeMillis()
                     nullCount++
-                    if (nullCount % 25 == 0) {
+                    if (nullCount % 10 == 0) {
                         rect = null
-                        logLine("re-detecting board rect after $nullCount unreadable reads")
+                        lastRectDetect = 0L
+                        logLine("re-detecting the board rect after $nullCount unreadable reads")
                     }
-                    val stuck = System.currentTimeMillis() - nullSince
-                    if (stuck > 20000 && pendingMove == null) {
+                    if (System.currentTimeMillis() - nullSince > 20000 && pendingMove == null && !resultWritten) {
                         writeResult("UNKNOWN", "board unreadable for 20s")
+                        gameOverBoard = ""
                         gameOver = true
                     }
                     Log.w(TAG, "read returned null ($nullCount)")
@@ -294,7 +358,7 @@ class AutoPilotService : Service() {
                     continue
                 }
                 nullSince = 0L; nullCount = 0
-                if (promoPending) { promoPending = false; promoTries = 0; logLine("promo picker closed") }
+                if (promoPending) { promoPending = false; promoTries = 0; logLine("promotion resolved") }
                 if (rd.board != lastBoard) {
                     lastBoard = rd.board
                     stable = 0
@@ -315,117 +379,120 @@ class AutoPilotService : Service() {
                 }
                 lastForeignPkg = null
 
-                if (gameOver) {
-                    // try to start the next game by itself: Rematch, then New Bot
-                    val r2 = rect ?: BoardReader.Rect(0f, 715f, 135f)
-                    val y = r2.y0 + r2.sq * 8f + r2.sq * 2.2f
-                    logLine("game over, tapping Rematch to start another game")
-                    acc.tap(r2.x0 + r2.sq * 5.7f, y, 60L) { ok -> Log.i(TAG, "rematch tap ok=$ok") }
-                    delay(4000)
-                    val cap2 = ScreenCapture.capture(acc)
-                    val b2 = cap2.bitmap
-                    if (b2 != null) {
-                        val w2 = b2.width; val h2 = b2.height
-                        val p2 = IntArray(w2 * h2)
-                        b2.getPixels(p2, 0, w2, 0, 0, w2, h2)
-                        b2.recycle()
-                        val rd2 = BoardReader.read(p2, w2, h2, r2)
-                        if (rd2 != null && rd2.board.startsWith("rnbqkbnr")) {
-                            state = ChessEngine.startPos()
-                            gameOver = false
-                            movesPlayed = 0
-                            movesSoFar.clear()
-                            pendingMove = null
-                            lastBoard = rd2.board
-                            logLine("NEW GAME started, state reset")
-                            delay(1200)
-                            continue
-                        }
-                    }
-                    logLine("rematch did not start a new game")
-                    delay(5000)
-                    continue
-                }
+                // ---- from here on nothing happens without proof ----
                 val expected = boardStr(state)
                 if (firstRead) {
                     firstRead = false
-                    resyncFrom(rd.board)
-                    Log.i(TAG, "initial position: ${ChessEngine.toFen(state)} ${rd.debug}")
+                    anchorFrom(rd.board)
                     delay(300)
                     continue
                 }
 
-                if (rd.board == expected) {
-                    val pending = pendingMove
-                    if (pending != null) {
-                        if (System.currentTimeMillis() - pendingTs > 4000) {
-                            moveFailures++
-                            pendingMove = null
-                            Log.w(TAG, "move $pending did not appear on the board (failures=$moveFailures)")
-                            // never flip the turn on a failure counter; just try the same move again
-                            moveFailures = 0
-                        }
-                        delay(350)
+                if (rd.board != expected) {
+                    if (isStartBoard(rd.board)) {
+                        logLine("new game on the board (start position)")
+                        resetForNewGame(rd.board)
+                        lastBoard = rd.board
+                        delay(600)
                         continue
                     }
-                    if (state.whiteToMove == myWhite) {
-                        val uci = bestMoveUci()
-                        if (uci != null) {
-                            tapMove(acc, uci)
-                            pendingMove = uci
-                            pendingTs = System.currentTimeMillis()
-                            // the result dialog covers the board, so a mating move is
-                            // detected here instead of waiting for the board to confirm
-                            val ns = ChessEngine.applyUci(state, uci)
-                            if (ns != null && ChessEngine.isMate(ns)) {
-                                state = ns
-                                writeResult("WIN", "mate")
-                                gameOver = true
-                                delay(300)
-                                continue
-                            }
-                        } else delay(700)
-                    } else {
-                        if (System.currentTimeMillis() - idleSince > 30000) {
-                            logLine("IDLE30 fen=${ChessEngine.toFen(state)} moves=$movesPlayed")
-                            setNotif("idle: game may be over after $movesPlayed moves")
-                            idleSince = System.currentTimeMillis()
-                        }
-                        delay(400)
-                    }
-                } else {
-                    val pending = pendingMove
-                    if (pending != null) {
-                        val ns = ChessEngine.applyUci(state, pending)
-                        if (ns != null && boardStr(ns) == rd.board) {
-                            state = ns
-                            pendingMove = null
-                            moveFailures = 0
-                            movesPlayed++
-                            movesSoFar.add(pending)
-                            idleSince = System.currentTimeMillis()
-                            logLine("MYMOVE $pending #$movesPlayed fen=${ChessEngine.toFen(state)}")
-                            checkGameOver()
-                            setNotif("move $movesPlayed: $pending")
-                            continue
-                        }
-                    }
-                    val m = findMoveTo(expected, rd.board)
-                    if (m != null) {
-                        state = ChessEngine.apply(state, m)
-                        movesSoFar.add(m.uci())
-                        idleSince = System.currentTimeMillis()
-                        logLine("OPPMOVE ${m.uci()} fen=${ChessEngine.toFen(state)}")
-                        checkGameOver()
-                    } else {
+                    val proof = proveMove(rd.board)
+                    if (proof == null) {
                         desync++
-                        Log.w(TAG, "DESYNC read=${rd.board} expected=$expected ${rd.debug}")
-                        if (desync % 8 == 0) {
-                            resyncFrom(rd.board)
-                            Log.w(TAG, "resynced to ${ChessEngine.toFen(state)}")
+                        Log.w(TAG, "UNPROVABLE read=${rd.board} expected=$expected ${rd.debug}")
+                        if (desync % 6 == 0) {
+                            rect = null
+                            lastRectDetect = 0L
+                            logLine("unprovable board x$desync - re-detecting the rect, not acting")
                         }
-                        delay(900)
+                        delay(700)
+                        continue
                     }
+                    desync = 0
+                    state = proof.st
+                    pendingMove = null
+                    retaps = 0
+                    idleSince = System.currentTimeMillis()
+                    movesSoFar.add(proof.uci)
+                    if (proof.mine) {
+                        movesPlayed++
+                        logLine("MYMOVE ${proof.uci} #$movesPlayed fen=${ChessEngine.toFen(state)}")
+                        setNotif("move $movesPlayed: ${proof.uci}")
+                    } else {
+                        logLine("OPPMOVE ${proof.uci} fen=${ChessEngine.toFen(state)}")
+                    }
+                    checkGameOver()
+                    delay(200)
+                    continue
+                }
+
+                // the read equals the confirmed position
+                if (gameOver) {
+                    if (gameOverBoard.isEmpty()) {
+                        // the result was unknown, not a finished game: a readable board means play on
+                        logLine("readable board after an unknown result - resuming")
+                        gameOver = false
+                        resultWritten = false
+                        anchorFrom(rd.board)
+                        delay(300)
+                        continue
+                    }
+                    if (System.currentTimeMillis() - lastStartTap < 9000) { delay(600); continue }
+                    lastStartTap = System.currentTimeMillis()
+                    val btn = findButton(acc, REMATCH_RE) ?: findButton(acc, ANY_START_RE)
+                    if (btn != null) {
+                        logLine("game over: tapping \"" + btn.second + "\" from the accessibility tree at " +
+                            btn.first[0].toInt() + "," + btn.first[1].toInt())
+                        acc.tap(btn.first[0], btn.first[1], 60L) { ok -> Log.i(TAG, "start-game tap ok=$ok") }
+                    } else {
+                        logLine("game over: no start button in the accessibility tree, waiting")
+                    }
+                    delay(3500)
+                    continue
+                }
+
+                if (pendingMove != null) {
+                    val age = System.currentTimeMillis() - pendingTs
+                    if (age > 3000 && retaps < 2 && !promoPending) {
+                        retaps++
+                        logLine("tap unconfirmed after " + age + "ms, re-tapping " + pendingMove + " (retap " + retaps + "/2)")
+                        tapMove(acc, pendingMove!!)
+                        pendingTs = System.currentTimeMillis()
+                        delay(400)
+                        continue
+                    }
+                    if (age > 3000) {
+                        logLine("move " + pendingMove + " never appeared after 2 retaps; dropping it, the position stays confirmed")
+                        pendingMove = null
+                        retaps = 0
+                        delay(600)
+                        continue
+                    }
+                    delay(350)
+                    continue
+                }
+
+                if (state.whiteToMove == myWhite) {
+                    val uci = bestMoveUci()
+                    if (uci != null) {
+                        tapMove(acc, uci)
+                        pendingMove = uci
+                        pendingTs = System.currentTimeMillis()
+                        retaps = 0
+                        val ns = ChessEngine.applyUci(state, uci)
+                        if (ns != null && ChessEngine.isMate(ns)) {
+                            state = ns
+                            writeResult("WIN", "mate")
+                            gameOver = true
+                        }
+                    } else delay(700)
+                } else {
+                    if (System.currentTimeMillis() - idleSince > 30000) {
+                        logLine("IDLE30 fen=${ChessEngine.toFen(state)} moves=$movesPlayed")
+                        setNotif("idle: waiting for the opponent after $movesPlayed moves")
+                        idleSince = System.currentTimeMillis()
+                    }
+                    delay(400)
                 }
             } catch (e: Throwable) {
                 logLine("loop error: " + e.toString() + " | " + e.stackTraceToString().take(600))
@@ -435,6 +502,9 @@ class AutoPilotService : Service() {
     }
 
     private fun writeResult(result: String, why: String) {
+        if (resultWritten) return
+        resultWritten = true
+        gameOverBoard = boardStr(state)
         val line = "RESULT $result ($why) moves=$movesPlayed fen=${ChessEngine.toFen(state)} at=${System.currentTimeMillis()}"
         logLine(line)
         try {
@@ -459,18 +529,67 @@ class AutoPilotService : Service() {
         gameOver = true
     }
 
-    private fun findMoveTo(expected: String, read: String): ChessEngine.Move? {
-        for (m in ChessEngine.legalMoves(state)) {
-            val ns = ChessEngine.apply(state, m)
-            if (boardStr(ns) == read) return m
-        }
+    private val START_BOARD: String = "rnbqkbnr" + "pppppppp" + ".".repeat(32) + "PPPPPPPP" + "RNBQKBNR"
+
+    /** The start position seen from either side (chess.com shows your own pieces at the bottom). */
+    private fun isStartBoard(b: String): Boolean = b == START_BOARD || b == START_BOARD.reversed()
+
+    /** Start of a new game: forget everything about the old one. */
+    private fun resetForNewGame(board: String) {
+        myWhite = board == START_BOARD
+        state = ChessEngine.startPos()
+        state.whiteToMove = myWhite
+        movesSoFar.clear()
+        movesPlayed = 0
+        pendingMove = null
+        retaps = 0
+        gameOver = false
+        resultWritten = false
+        gameOverBoard = ""
+        promoPending = false
+        promoTries = 0
+        desyncLast = board
+    }
+
+    private var desyncLast = ""
+
+    private val REMATCH_RE = Regex("(?i)^(rematch|play again|new game|next game|new bot|play bots?)$")
+    private val ANY_START_RE = Regex("(?i)(rematch|play again|new game|new bot)")
+
+    private fun findButton(acc: AutoTapService, re: Regex): Pair<FloatArray, String>? {
+        try {
+            for (win in acc.windows) {
+                val root = try { win.root } catch (_: Exception) { null } ?: continue
+                val hit = walkForButton(root, re, 0)
+                if (hit != null) return hit
+            }
+        } catch (_: Exception) {}
         return null
     }
 
-    private fun resyncFrom(read: String) {
+    private fun walkForButton(n: android.view.accessibility.AccessibilityNodeInfo?, re: Regex, depth: Int): Pair<FloatArray, String>? {
+        if (n == null || depth > 40) return null
+        try {
+            val label = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+            if (label.isNotEmpty() && re.containsMatchIn(label) && n.isVisibleToUser) {
+                val r = android.graphics.Rect()
+                n.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    return Pair(floatArrayOf(r.exactCenterX(), r.exactCenterY()), label)
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val h = walkForButton(n.getChild(i), re, depth + 1)
+                if (h != null) return h
+            }
+        } catch (_: Exception) {}
+        return null
+    }
+
+    private fun resyncFrom(read: String, turn: Boolean = myWhite) {
         val s = ChessEngine.State()
         for (i in 0 until 64) s.board[i] = read.getOrElse(i) { '.' }
-        s.whiteToMove = myWhite
+        s.whiteToMove = turn
         s.castleWK = s.board[60] == 'K' && s.board[63] == 'R'
         s.castleWQ = s.board[60] == 'K' && s.board[56] == 'R'
         s.castleBK = s.board[4] == 'k' && s.board[7] == 'r'

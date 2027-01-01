@@ -23,6 +23,8 @@ object BoardReader {
     private const val B = 3
     private const val OCC_THRESHOLD = 900.0f
     const val PIECES = "PNBRQKpnbrqk"
+    /** A piece square must match a template at least this well, or the whole read is rejected. */
+    private const val MIN_PIECE_SCORE = 0.55f
 
     data class Rect(val x0: Float, val y0: Float, val sq: Float) {
         fun cx(c: Int) = x0 + c * sq + sq / 2f
@@ -111,6 +113,7 @@ object BoardReader {
         val sb = StringBuilder(64)
         var minScore = 1f
         var emptyCount = 0
+        var weak = 0
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val v = descriptor(pixels, w, h, rect, r, c) ?: run {
@@ -133,9 +136,14 @@ object BoardReader {
                 }
                 sb.append(best)
                 if (bs < minScore) minScore = bs
+                if (bs < MIN_PIECE_SCORE) weak++
             }
         }
         val board = sb.toString()
+        if (weak > 0) {
+            android.util.Log.w("VEXOR", "reject board (confidence: " + weak + " squares below " + MIN_PIECE_SCORE + ", minScore=" + minScore + "): " + board)
+            return null
+        }
         if (!plausible(board)) {
             android.util.Log.w("VEXOR", "reject board: " + board + " K=" + board.count { it == 'K' } + " k=" + board.count { it == 'k' })
             return null
