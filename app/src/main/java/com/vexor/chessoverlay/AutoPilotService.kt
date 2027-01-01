@@ -57,6 +57,7 @@ class AutoPilotService : Service() {
     private var resultWritten = false
     private var gameOverBoard = ""
     private var retaps = 0
+    private var stuckSame = 0
     private var lastStartTap = 0L
     private var bmpW = 1080
     private var bmpH = 2400
@@ -409,6 +410,7 @@ class AutoPilotService : Service() {
                         continue
                     }
                     desync = 0
+                    stuckSame = 0
                     state = proof.st
                     pendingMove = null
                     retaps = 0
@@ -462,9 +464,18 @@ class AutoPilotService : Service() {
                         continue
                     }
                     if (age > 3000) {
-                        logLine("move " + pendingMove + " never appeared after 2 retaps; dropping it, the position stays confirmed")
+                        stuckSame++
+                        logLine("move " + pendingMove + " never appeared after 2 retaps (stuck " + stuckSame + "/3); the position stays confirmed")
                         pendingMove = null
                         retaps = 0
+                        if (stuckSame >= 3) {
+                            // three attempts at the same rejected move: stop instead of hammering the board
+                            logLine("STUCK: the board rejects every move at " + ChessEngine.toFen(state) + " - stopping the pilot")
+                            setNotif("stuck: could not play a move, pilot stopped")
+                            writeResult("STUCK", "move rejected three times")
+                            running = false
+                            break
+                        }
                         delay(600)
                         continue
                     }
