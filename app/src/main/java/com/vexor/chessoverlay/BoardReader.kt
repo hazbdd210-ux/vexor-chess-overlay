@@ -220,7 +220,13 @@ object BoardReader {
             if (START[i] == '.') { if (norms[i] > maxEmpty) maxEmpty = norms[i] }
             else if (norms[i] < minOccupied) minOccupied = norms[i]
         }
-        if (minOccupied > maxEmpty) occThreshold = (maxEmpty + minOccupied) / 2f
+        if (minOccupied > maxEmpty) {
+            // leave a margin above the grain: an empty square that later scores a little higher
+            // must not start reading as a piece
+            val mid = (maxEmpty + minOccupied) / 2f
+            val margin = maxEmpty * 1.3f
+            occThreshold = if (margin in (maxEmpty + 1f)..(minOccupied * 0.9f)) margin else mid
+        }
         val out = arrayOfNulls<FloatArray>(24)
         for (i in 0 until 64) {
             val occupied = norms[i] >= thr
